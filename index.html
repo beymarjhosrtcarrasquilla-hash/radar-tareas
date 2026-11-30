@@ -27,6 +27,10 @@
         <span id="netPill" class="sync-pill ok"><span class="sync-dot"></span>Sync</span>
       </div>
       <div class="top-actions">
+        <a href="https://beymarjhosrtcarrasquilla-hash.github.io/radar-centro-mando/" class="btn-ghost btn-mando-link" title="Ir al Centro de Mando Tycoon">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+          <span>Centro de Mando</span>
+        </a>
         <button id="btnMarco" type="button" class="btn-ghost" title="Filtrar por Marco de Decisión">
           <span>Marco</span>
         </button>
@@ -37,26 +41,35 @@
     <nav id="tabsWrap" class="tabs-bar" aria-label="Listas de tareas"></nav>
 
     <section id="marcoBar" class="marco-bar" aria-label="Filtros del Marco de Decisión">
-      <div>
-        <label class="field-lbl" for="mArea">Área</label>
-        <select id="mArea"></select>
+      <div class="marco-bar-head">
+        <span class="marco-bar-title">🧭 Filtro Marco de Decisión</span>
+        <div class="marco-bar-actions">
+          <button id="btnMarcoReset" type="button" class="btn-link-sm">Limpiar</button>
+          <a href="https://beymarjhosrtcarrasquilla-hash.github.io/radar-centro-mando/" class="btn-link-sm">↗ Abrir Mapa</a>
+        </div>
       </div>
-      <div>
-        <label class="field-lbl" for="mEstado">Estado</label>
-        <select id="mEstado"></select>
-      </div>
-      <div>
-        <label class="field-lbl" for="mTiempo">Tiempo</label>
-        <select id="mTiempo"></select>
-      </div>
-      <div>
-        <label class="field-lbl" for="mCarga">Carga</label>
-        <select id="mCarga">
-          <option value="Todas">Cualquiera</option>
-          <option value="baja">Baja</option>
-          <option value="media">Media</option>
-          <option value="alta">Alta</option>
-        </select>
+      <div class="marco-bar-grid">
+        <div>
+          <label class="field-lbl" for="mArea">Área</label>
+          <select id="mArea"></select>
+        </div>
+        <div>
+          <label class="field-lbl" for="mEstado">Estado</label>
+          <select id="mEstado"></select>
+        </div>
+        <div>
+          <label class="field-lbl" for="mTiempo">Tiempo</label>
+          <select id="mTiempo"></select>
+        </div>
+        <div>
+          <label class="field-lbl" for="mCarga">Carga</label>
+          <select id="mCarga">
+            <option value="Todas">Cualquiera</option>
+            <option value="baja">Baja</option>
+            <option value="media">Media</option>
+            <option value="alta">Alta</option>
+          </select>
+        </div>
       </div>
     </section>
 
@@ -109,17 +122,22 @@
             </select>
           </div>
 
-          <div>
-            <label class="field-lbl" for="fFechaRec">Recordatorio (Fecha)</label>
-            <input id="fFechaRec" type="date">
-          </div>
-          <div>
-            <label class="field-lbl" for="fHoraRec">Recordatorio (Hora)</label>
-            <input id="fHoraRec" type="time">
+          <div class="form-full form-group-box">
+            <div class="form-group-lbl">📅 Recordatorio <span class="form-group-hint">(cuándo aparece en Hoy)</span></div>
+            <div class="form-two-col">
+              <div>
+                <label class="field-lbl" for="fFechaRec">Fecha</label>
+                <input id="fFechaRec" type="date">
+              </div>
+              <div>
+                <label class="field-lbl" for="fHoraRec">Hora</label>
+                <input id="fHoraRec" type="time">
+              </div>
+            </div>
           </div>
 
-          <div class="form-full">
-            <label class="field-lbl" for="fFechaLim">Fecha límite (Deadline real)</label>
+          <div class="form-full form-group-box deadline-box">
+            <div class="form-group-lbl">⏰ Fecha límite <span class="form-group-hint">(deadline real)</span></div>
             <input id="fFechaLim" type="datetime-local">
           </div>
 
@@ -127,11 +145,25 @@
             <label class="field-lbl" for="fRecTipo">Recurrencia</label>
             <select id="fRecTipo">
               <option value="none">Sin recurrencia</option>
-              <option value="rutina_dif">Rutina Mar–Vie 06:20 / Sáb–Lun 08:10</option>
+              <option value="rutina_dif">Horarios diferenciados (Mar–Vie vs Sáb–Lun)</option>
               <option value="semanal_custom">Días de la semana personalizados</option>
               <option value="diaria">Diaria</option>
               <option value="cada_n_dias">Cada 3 días</option>
             </select>
+          </div>
+
+          <div id="rutinaDifWrap" class="form-full form-group-box" style="display:none">
+            <div class="form-group-lbl">🔁 Horarios por bloque semanal</div>
+            <div class="form-two-col">
+              <div>
+                <label class="field-lbl" for="fHoraMarVie">Mar–Vie</label>
+                <input id="fHoraMarVie" type="time" value="06:20">
+              </div>
+              <div>
+                <label class="field-lbl" for="fHoraSabLun">Sáb–Lun</label>
+                <input id="fHoraSabLun" type="time" value="08:10">
+              </div>
+            </div>
           </div>
 
           <div id="customDaysWrap" class="form-full custom-days" style="display:none">
@@ -172,7 +204,10 @@
         </div>
 
         <div id="modalSubsSection" class="modal-subs" style="display:none">
-          <span class="field-lbl">Subtareas</span>
+          <div class="modal-subs-head">
+            <span class="field-lbl" style="margin:0">Subtareas</span>
+            <span id="modalSubsProg" class="modal-subs-prog">0%</span>
+          </div>
           <div id="modalSubsList" class="modal-subs-list"></div>
           <div class="modal-sub-add">
             <input id="modalSubInput" type="text" placeholder="Añadir subtarea..." maxlength="200">

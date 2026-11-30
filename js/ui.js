@@ -196,23 +196,27 @@ function renderTaskRow(task, subtasks, listById) {
   const hasSubs = subtasks.length > 0;
   const doneSubs = subtasks.filter((s) => s.estado === "completada").length;
   const pct = hasSubs ? Number(task.progreso_pct ?? Math.round((doneSubs * 100) / subtasks.length)) : (isDone ? 100 : 0);
-  const showSubBox = (hasSubs && !state.collapsedParents.has(task.id)) || state.addingSubFor.has(task.id);
+  const isCollapsed = state.collapsedParents.has(task.id);
+  const showSubBox = (hasSubs && !isCollapsed) || state.addingSubFor.has(task.id);
   const listObj = listById.get(task.lista_id);
   const recDesc = describeRecurrence(task.recurrencia);
   const remText = formatReminderPill(task.fecha_recordatorio, task.hora_recordatorio);
+  const areaLbl = task.area_marco && task.area_marco !== "General" ? task.area_marco : "";
+  const prioLbl = task.prioridad_manual && task.prioridad_manual <= 2 ? `P${task.prioridad_manual}` : "";
 
   return `
     <div class="task-row ${isDone ? "done" : ""}" data-id="${task.id}">
       <div class="task-main-line">
         <input type="checkbox" class="circle-chk js-toggle" ${isDone ? "checked" : ""} aria-label="Completar ${esc(task.titulo)}">
         <div class="task-body js-edit">
-          <div class="task-title">${esc(task.titulo)}</div>
+          <div class="task-title">${prioLbl ? `<span class="prio-dot p${task.prioridad_manual}">${prioLbl}</span>` : ""}${esc(task.titulo)}</div>
           ${task.notas ? `<div class="task-notes">${esc(task.notas)}</div>` : ""}
-          ${(remText || recDesc || task.fecha_limite || (state.activeTab === "hoy" && listObj)) ? `
+          ${(remText || recDesc || task.fecha_limite || areaLbl || (state.activeTab === "hoy" && listObj)) ? `
             <div class="task-pills">
               ${remText ? `<span class="pill-chip time">${esc(remText)}</span>` : ""}
               ${recDesc ? `<span class="pill-chip">🔁 ${esc(recDesc)}</span>` : ""}
               ${deadlinePill(task.fecha_limite)}
+              ${areaLbl ? `<span class="pill-chip area-tag">${esc(areaLbl)}</span>` : ""}
               ${state.activeTab === "hoy" && listObj ? `
                 <span class="pill-chip list-tag">
                   <span class="list-dot" style="background:${esc(listObj.color || "#60A5FA")}"></span>
@@ -223,16 +227,20 @@ function renderTaskRow(task, subtasks, listById) {
           ` : ""}
           ${hasSubs ? `
             <div class="sub-progress">
+              <button type="button" class="btn-sub-collapse js-sub-collapse" title="${isCollapsed ? "Expandir subtareas" : "Colapsar subtareas"}">${isCollapsed ? "▸" : "▾"}</button>
               <div class="sub-track"><div class="sub-fill" style="width:${pct}%"></div></div>
               <span class="sub-pct">${pct}% (${doneSubs}/${subtasks.length})</span>
             </div>
           ` : ""}
         </div>
         <div class="task-right">
-          ${!isDone ? `<button type="button" class="btn-sub-inline js-add-sub" title="Agregar subtarea">+ Subtarea</button>` : ""}
+          ${!isDone ? `<button type="button" class="btn-sub-inline js-add-sub" title="Agregar subtarea">+ Sub</button>` : ""}
           <button type="button" class="star-btn ${task.es_destacada ? "on" : ""} js-star" title="${task.es_destacada ? "Quitar de Destacadas" : "Destacar"}">
             ${task.es_destacada ? "★" : "☆"}
           </button>
+          <div class="more-wrap">
+            <button type="button" class="more-btn js-more" title="Más opciones" aria-label="Opciones de tarea">⋯</button>
+          </div>
         </div>
       </div>
 
@@ -344,6 +352,59 @@ function bindTaskEvents() {
 
     row.querySelector(".js-edit")?.addEventListener("click", () => openTaskModal(task));
 
+    row.querySelector(".js-sub-collapse")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (state.collapsedParents.has(id)) state.collapsedParents.delete(id);
+      else state.collapsedParents.add(id);
+      renderTasks();
+    });
+
+    row.querySelector(".js-more")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      document.querySelectorAll(".task-menu-pop").forEach((m) => m.remove());
+      const wrap = row.querySelector(".more-wrap");
+      const pop = document.createElement("div");
+      pop.className = "task-menu-pop";
+      const listOpts = state.listas.filter((l) => l.id !== task.lista_id)
+        .map((l) => `<button type="button" class="tm-item js-tm-move" data-lid="${l.id}">↪ ${esc(l.nombre)}</button>`).join("");
+      pop.innerHTML = `
+        <button type="button" class="tm-item js-tm-edit">✎ Editar detalles</button>
+        <div class="tm-sep"></div>
+        <div class="tm-lbl">Prioridad</div>
+        <div class="tm-prio-row">
+          ${[1, 2, 3, 4].map((p) => `<button type="button" class="tm-prio ${task.prioridad_manual === p ? "on" : ""}" data-p="${p}">P${p}</button>`).join("")}
+        </div>
+        ${listOpts ? `<div class="tm-sep"></div><div class="tm-lbl">Mover a</div>${listOpts}` : ""}
+        <div class="tm-sep"></div>
+        <button type="button" class="tm-item danger js-tm-arch">🗑 Archivar</button>
+      `;
+      wrap.appendChild(pop);
+      pop.addEventListener("click", (ev) => ev.stopPropagation());
+      pop.querySelector(".js-tm-edit").onclick = () => { pop.remove(); openTaskModal(task); };
+      pop.querySelectorAll(".js-tm-prio").forEach((b) => {
+        b.onclick = async () => {
+          pop.remove();
+          await updateTask(id, { prioridad_manual: Number(b.dataset.p) });
+          await refreshData();
+          toast(`Prioridad P${b.dataset.p}`);
+        };
+      });
+      pop.querySelectorAll(".js-tm-move").forEach((b) => {
+        b.onclick = async () => {
+          pop.remove();
+          await moveTaskToList(id, b.dataset.lid);
+          await refreshData();
+          toast("Tarea movida");
+        };
+      });
+      pop.querySelector(".js-tm-arch").onclick = async () => {
+        pop.remove();
+        await archiveTask(id);
+        await refreshData();
+        toast("Tarea archivada");
+      };
+    });
+
     row.querySelectorAll(".js-sub-toggle").forEach((chk) => {
       chk.addEventListener("change", async () => {
         const subId = chk.closest(".sub-row").dataset.subid;
@@ -352,6 +413,10 @@ function bindTaskEvents() {
         try {
           await toggleCompleteTask(sub);
           await refreshData();
+          const refreshedParent = state.tareas.find((t) => t.id === id);
+          if (refreshedParent && refreshedParent.estado === "completada") {
+            toast("🎉 Proyecto completado al 100%");
+          }
         } catch (e) { toast(e.message); }
       });
     });
@@ -379,8 +444,9 @@ function bindTaskEvents() {
 }
 
 function syncCustomDaysVisibility() {
-  const show = $("fRecTipo").value === "semanal_custom";
-  $("customDaysWrap").style.display = show ? "block" : "none";
+  const tipo = $("fRecTipo").value;
+  $("customDaysWrap").style.display = tipo === "semanal_custom" ? "block" : "none";
+  $("rutinaDifWrap").style.display = tipo === "rutina_dif" ? "block" : "none";
 }
 
 function renderModalSubtasks(task) {
@@ -391,6 +457,10 @@ function renderModalSubtasks(task) {
   }
   sec.style.display = "block";
   const subs = state.tareas.filter((s) => s.parent_id === task.id);
+  const doneSubs = subs.filter((s) => s.estado === "completada").length;
+  const pct = subs.length ? Math.round((doneSubs * 100) / subs.length) : 0;
+  const progEl = $("modalSubsProg");
+  if (progEl) progEl.textContent = subs.length ? `${pct}% (${doneSubs}/${subs.length})` : "0%";
   $("modalSubsList").innerHTML = subs.length
     ? subs.map((s) => `
         <label class="modal-sub-item ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
@@ -436,12 +506,17 @@ function openTaskModal(task = null) {
 
   const rec = task?.recurrencia;
   $("fDaysRow").querySelectorAll(".day-chip").forEach((b) => b.classList.remove("on"));
+  $("fHoraMarVie").value = "06:20";
+  $("fHoraSabLun").value = "08:10";
   if (!rec) {
     $("fRecTipo").value = "none";
   } else if (rec.tipo === "semanal_horarios") {
-    const isPreset = rec.horarios?.mar === "06:20" && rec.horarios?.sab === "08:10";
-    if (isPreset) {
+    const h = rec.horarios || {};
+    const isTwoBlock = h.mar && h.mar === h.mie && h.mar === h.jue && h.mar === h.vie && h.sab && h.sab === h.dom && h.sab === h.lun;
+    if (isTwoBlock) {
       $("fRecTipo").value = "rutina_dif";
+      $("fHoraMarVie").value = h.mar;
+      $("fHoraSabLun").value = h.sab;
     } else {
       $("fRecTipo").value = "semanal_custom";
       $("fDaysRow").querySelectorAll(".day-chip").forEach((b) => {
@@ -486,6 +561,23 @@ async function init() {
 
   window.addEventListener("online", async () => { updateNetworkPill(true); await refreshData(); });
   window.addEventListener("offline", () => updateNetworkPill(false));
+  document.addEventListener("click", () => {
+    document.querySelectorAll(".task-menu-pop").forEach((m) => m.remove());
+  });
+
+  // Sincronización profunda desde Marco de Decisión (?area=...&estado=...&tiempo=...)
+  const params = new URLSearchParams(window.location.search);
+  const qArea = params.get("area");
+  const qEstado = params.get("estado");
+  const qTiempo = params.get("tiempo");
+  if (qArea || qEstado || qTiempo) {
+    state.marco.enabled = true;
+    if (qArea && AREAS_MARCO.includes(qArea)) state.marco.area = qArea;
+    if (qEstado && ESTADOS_EMOCIONALES.includes(qEstado)) state.marco.estado = qEstado;
+    if (qTiempo) state.marco.maxMin = Number(qTiempo) || null;
+    $("marcoBar").classList.add("open");
+    $("btnMarco").classList.add("active");
+  }
 
   // Primer pintado instantáneo desde caché offline mientras sincroniza la nube
   const cached = readOfflineCache();
@@ -500,6 +592,17 @@ async function init() {
     $("marcoBar").classList.toggle("open", state.marco.enabled);
     $("btnMarco").classList.toggle("active", state.marco.enabled);
     renderTasks();
+  });
+
+  $("btnMarcoReset")?.addEventListener("click", () => {
+    state.marco.area = "Todas";
+    state.marco.estado = "Todos";
+    state.marco.maxMin = null;
+    state.marco.carga = "Todas";
+    renderMarcoControls();
+    $("mCarga").value = "Todas";
+    renderTasks();
+    toast("Filtros limpiados");
   });
 
   $("mArea").addEventListener("change", (e) => { state.marco.area = e.target.value; renderTasks(); });
@@ -565,7 +668,7 @@ async function init() {
     const hora = $("fHoraRec").value || "07:00";
     let recurrencia = null;
     if (recTipo === "rutina_dif") {
-      recurrencia = buildPresetRutinaDiferenciada();
+      recurrencia = buildPresetRutinaDiferenciada($("fHoraMarVie").value || "06:20", $("fHoraSabLun").value || "08:10");
     } else if (recTipo === "semanal_custom") {
       const horarios = {};
       $("fDaysRow").querySelectorAll(".day-chip.on").forEach((b) => {

@@ -61,18 +61,18 @@ export function computeNextOccurrence(rec, fromDateStr) {
   return null;
 }
 
-export function buildPresetRutinaDiferenciada() {
+export function buildPresetRutinaDiferenciada(marVie = "06:20", sabLun = "08:10") {
   return {
     tipo: "semanal_horarios",
     zona_horaria: "America/Bogota",
     horarios: {
-      lun: "08:10",
-      mar: "06:20",
-      mie: "06:20",
-      jue: "06:20",
-      vie: "06:20",
-      sab: "08:10",
-      dom: "08:10"
+      lun: sabLun,
+      mar: marVie,
+      mie: marVie,
+      jue: marVie,
+      vie: marVie,
+      sab: sabLun,
+      dom: sabLun
     }
   };
 }
