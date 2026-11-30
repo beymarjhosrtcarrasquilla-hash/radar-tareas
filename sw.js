@@ -1,4 +1,4 @@
-const CACHE_NAME = "radar-tareas-v4-0";
+const CACHE_NAME = "radar-tareas-v5-0";
 const SHELL = [
   "./",
   "index.html",
@@ -10,6 +10,7 @@ const SHELL = [
   "js/recurrence.js",
   "js/decision-filter.js",
   "js/tasks-service.js",
+  "js/notifications.js",
   "js/ui.js"
 ];
 
@@ -44,5 +45,18 @@ self.addEventListener("fetch", (event) => {
         return response;
       })
       .catch(() => caches.match(event.request).then((r) => r || caches.match("index.html")))
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || "./";
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ("focus" in client) return client.focus();
+      }
+      if (clients.openWindow) return clients.openWindow(targetUrl);
+    })
   );
 });

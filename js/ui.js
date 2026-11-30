@@ -5,6 +5,7 @@ import {
 } from "./tasks-service.js";
 import { describeRecurrence, buildPresetRutinaDiferenciada } from "./recurrence.js";
 import { AREAS_MARCO, ESTADOS_EMOCIONALES, BLOQUES_TIEMPO, matchesDecisionFilter } from "./decision-filter.js";
+import { initNotifications, scheduleTodayReminders } from "./notifications.js";
 
 const state = {
   userId: OWNER_USER_ID,
@@ -234,6 +235,7 @@ function renderTaskRow(task, subtasks, listById) {
           ` : ""}
         </div>
         <div class="task-right">
+          ${!isDone ? `<a class="btn-exec-map js-exec-map" href="https://beymarjhosrtcarrasquilla-hash.github.io/radar-centro-mando/?exec_area=${encodeURIComponent(task.area_marco || "General")}&exec_title=${encodeURIComponent(task.titulo)}&exec_task=${encodeURIComponent(task.id)}" target="_blank" rel="noopener noreferrer" title="Trazar ruta y ejecutar en Centro de Mando">▶ Ejecutar</a>` : ""}
           ${!isDone ? `<button type="button" class="btn-sub-inline js-add-sub" title="Agregar subtarea">+ Sub</button>` : ""}
           <button type="button" class="star-btn ${task.es_destacada ? "on" : ""} js-star" title="${task.es_destacada ? "Quitar de Destacadas" : "Destacar"}">
             ${task.es_destacada ? "★" : "☆"}
@@ -330,6 +332,10 @@ function bindTaskEvents() {
         if (res?.recurrente) toast(`Reprogramada para ${res.proxima_fecha}${res.proxima_hora ? ` ${String(res.proxima_hora).slice(0, 5)}` : ""}`);
         await refreshData();
       } catch (e) { toast(e.message); }
+    });
+
+    row.querySelector(".js-exec-map")?.addEventListener("click", (e) => {
+      e.stopPropagation();
     });
 
     row.querySelector(".js-star")?.addEventListener("click", async (e) => {
@@ -552,6 +558,7 @@ function renderApp() {
   renderTabs();
   renderMarcoControls();
   renderTasks();
+  scheduleTodayReminders(state.tareas);
 }
 
 async function init() {
@@ -724,6 +731,7 @@ async function init() {
     } catch (err) { toast(err.message); }
   });
 
+  initNotifications({ onToast: toast, getTasks: () => state.tareas });
   await refreshData();
 }
 
