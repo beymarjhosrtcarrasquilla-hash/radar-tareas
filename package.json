@@ -1,0 +1,7 @@
+{
+  "name": "radar-tareas",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PWA propia de tareas, proyectos con subtareas y Marco de Decision"
+}
