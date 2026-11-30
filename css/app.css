@@ -1,17 +1,19 @@
 :root {
-  --bg: #0B0F17;
-  --surface: #131A26;
-  --surface-hover: #182232;
-  --border: #1E293B;
-  --border-subtle: rgba(30, 41, 59, 0.72);
-  --txt: #F1F5F9;
-  --txt-2: #94A3B8;
-  --txt-dim: #64748B;
-  --cobalt: #3B82F6;
-  --cobalt-lt: #60A5FA;
+  --bg: #090612;
+  --surface: #150E26;
+  --surface-hover: #23173D;
+  --border: #2E1E54;
+  --border-subtle: rgba(46, 30, 84, 0.85);
+  --txt: #F5F3FF;
+  --txt-2: #C4B5FD;
+  --txt-dim: #9CA3AF;
+  --cobalt: #A855F7;
+  --cobalt-lt: #C084FC;
+  --magenta: #E879F9;
+  --cyan: #38BDF8;
   --amber: #FBBF24;
   --emerald: #34D399;
-  --coral: #F87171;
+  --coral: #FB7185;
   --radius: 14px;
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -22,7 +24,7 @@
 html, body {
   margin: 0;
   min-height: 100%;
-  background: var(--bg);
+  background: radial-gradient(circle at 85% 0%, #1B1230 0%, var(--bg) 62%);
   color: var(--txt);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -56,8 +58,8 @@ html, body {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(96, 165, 250, 0.28);
+  background: rgba(168, 85, 247, 0.14);
+  border: 1px solid rgba(192, 132, 252, 0.28);
   color: var(--cobalt-lt);
   display: grid;
   place-items: center;
@@ -115,12 +117,12 @@ html, body {
 .btn-ghost:hover {
   color: var(--txt);
   background: var(--surface);
-  border-color: #334155;
+  border-color: #3B286B;
 }
 .btn-ghost.active {
   color: var(--cobalt-lt);
-  border-color: rgba(96, 165, 250, 0.5);
-  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(192, 132, 252, 0.5);
+  background: rgba(168, 85, 247, 0.12);
 }
 
 .btn-icon-hdr {
@@ -276,7 +278,7 @@ input[type="datetime-local"],
 input[type="number"],
 textarea {
   width: 100%;
-  background: var(--bg);
+  background: radial-gradient(circle at 85% 0%, #1B1230 0%, var(--bg) 62%);
   border: 1px solid var(--border);
   color: var(--txt);
   padding: 8px 10px;
@@ -401,7 +403,7 @@ select:focus, input:focus, textarea:focus {
 }
 .circle-chk:hover {
   border-color: var(--cobalt-lt);
-  background: rgba(96, 165, 250, 0.1);
+  background: rgba(192, 132, 252, 0.1);
 }
 .circle-chk:checked {
   border-color: var(--emerald);
@@ -478,12 +480,12 @@ select:focus, input:focus, textarea:focus {
   border-radius: 999px;
   border: 1px solid var(--border);
   color: var(--txt-2);
-  background: rgba(11, 15, 23, 0.55);
+  background: rgba(9, 6, 18, 0.55);
 }
 .pill-chip.time {
   color: var(--cobalt-lt);
-  border-color: rgba(96, 165, 250, 0.28);
-  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(192, 132, 252, 0.28);
+  background: rgba(168, 85, 247, 0.1);
 }
 .pill-chip.due-over {
   color: var(--coral);
@@ -649,7 +651,7 @@ select:focus, input:focus, textarea:focus {
 /* Acordeón Completadas */
 .done-accordion-btn {
   width: 100%;
-  background: rgba(11, 15, 23, 0.35);
+  background: rgba(9, 6, 18, 0.35);
   border: none;
   border-top: 1px solid var(--border);
   color: var(--txt-2);
@@ -742,7 +744,7 @@ select:focus, input:focus, textarea:focus {
   height: 32px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: radial-gradient(circle at 85% 0%, #1B1230 0%, var(--bg) 62%);
   color: var(--txt-2);
   font: inherit;
   font-size: 12px;
@@ -751,7 +753,7 @@ select:focus, input:focus, textarea:focus {
   transition: all 0.12s;
 }
 .day-chip.on {
-  background: rgba(59, 130, 246, 0.18);
+  background: rgba(168, 85, 247, 0.18);
   border-color: var(--cobalt-lt);
   color: var(--cobalt-lt);
 }
@@ -822,7 +824,7 @@ select:focus, input:focus, textarea:focus {
 .btn-primary:hover { background: var(--cobalt-lt); color: #06101f; }
 
 .btn-secondary {
-  background: var(--bg);
+  background: radial-gradient(circle at 85% 0%, #1B1230 0%, var(--bg) 62%);
   border: 1px solid var(--border);
   color: var(--txt);
   padding: 7px 12px;
@@ -962,7 +964,7 @@ select:focus, input:focus, textarea:focus {
   top: calc(100% + 4px);
   width: 190px;
   background: var(--surface);
-  border: 1px solid #334155;
+  border: 1px solid #3B286B;
   border-radius: 11px;
   padding: 6px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
@@ -987,7 +989,7 @@ select:focus, input:focus, textarea:focus {
 .tm-lbl { font-size: 10px; color: var(--txt-dim); padding: 2px 8px; text-transform: uppercase; letter-spacing: 0.05em; }
 .tm-prio-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 3px 4px; }
 .tm-prio {
-  background: var(--bg);
+  background: radial-gradient(circle at 85% 0%, #1B1230 0%, var(--bg) 62%);
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--txt-2);
@@ -999,11 +1001,11 @@ select:focus, input:focus, textarea:focus {
 .tm-prio.on, .tm-prio:hover {
   border-color: var(--cobalt-lt);
   color: var(--cobalt-lt);
-  background: rgba(59, 130, 246, 0.12);
+  background: rgba(168, 85, 247, 0.12);
 }
 
 .form-group-box {
-  background: rgba(11, 15, 23, 0.65);
+  background: rgba(9, 6, 18, 0.65);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 10px 12px;
