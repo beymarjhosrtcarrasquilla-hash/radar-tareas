@@ -3,67 +3,54 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>RADAR Tareas &amp; Proyectos</title>
-  <meta name="theme-color" content="#090d16">
+  <title>RADAR Tareas</title>
+  <meta name="theme-color" content="#0B0F17">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-  <div id="authView" class="auth-wrap" style="display:none">
-    <h1>RADAR Tareas &amp; Proyectos</h1>
-    <p>Acceso privado protegido con Supabase Auth + RLS.</p>
-    <form id="authForm">
-      <div class="auth-field">
-        <label class="field-lbl" for="authEmail">Correo</label>
-        <input id="authEmail" type="email" placeholder="beymar@radar.local" required>
-      </div>
-      <div class="auth-field">
-        <label class="field-lbl" for="authPass">Contraseña</label>
-        <input id="authPass" type="password" required>
-      </div>
-      <button type="submit" class="btn primary" style="width:100%;justify-content:center">Iniciar sesión</button>
-      <div id="authErr" class="err-msg"></div>
-    </form>
-  </div>
-
-  <main id="mainView" class="app-shell" style="display:none">
+  <main id="mainView" class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark">RT</div>
-        <div>
-          <div class="brand-title">RADAR Tareas &amp; Proyectos</div>
-          <div class="brand-sub">Ejecución CEO · Subtareas · Marco de Decisión</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
         </div>
+        <h1 class="brand-title">RADAR Tareas</h1>
+        <span id="netPill" class="sync-pill ok"><span class="sync-dot"></span>Sync</span>
       </div>
       <div class="top-actions">
-        <span id="netPill" class="pill ok">● Online · Sync</span>
-        <button id="btnMarco" type="button" class="btn">🧭 Modo Marco</button>
-        <button id="btnNewList" type="button" class="btn">+ Lista</button>
-        <button id="btnNewTask" type="button" class="btn primary">+ Tarea</button>
-        <button id="btnSignOut" type="button" class="btn sm" title="Cerrar sesión">Salir</button>
+        <button id="btnMarco" type="button" class="btn-ghost" title="Filtrar por Marco de Decisión">
+          <span>Marco</span>
+        </button>
+        <button id="btnNewTask" type="button" class="btn-icon-hdr" title="Nueva tarea detallada">+</button>
       </div>
     </header>
 
-    <section id="summaryStrip" class="summary-strip"></section>
-    <nav id="tabsWrap" class="tabs-wrap" aria-label="Listas de tareas"></nav>
+    <nav id="tabsWrap" class="tabs-bar" aria-label="Listas de tareas"></nav>
 
-    <section id="marcoBar" class="marco-bar">
+    <section id="marcoBar" class="marco-bar" aria-label="Filtros del Marco de Decisión">
       <div>
-        <label class="field-lbl" for="mArea">Área del Marco</label>
+        <label class="field-lbl" for="mArea">Área</label>
         <select id="mArea"></select>
       </div>
       <div>
-        <label class="field-lbl" for="mEstado">Estado actual</label>
+        <label class="field-lbl" for="mEstado">Estado</label>
         <select id="mEstado"></select>
       </div>
       <div>
-        <label class="field-lbl" for="mTiempo">Tiempo disponible</label>
+        <label class="field-lbl" for="mTiempo">Tiempo</label>
         <select id="mTiempo"></select>
       </div>
       <div>
-        <label class="field-lbl" for="mCarga">Carga cognitiva</label>
+        <label class="field-lbl" for="mCarga">Carga</label>
         <select id="mCarga">
           <option value="Todas">Cualquiera</option>
           <option value="baja">Baja</option>
@@ -73,64 +60,93 @@
       </div>
     </section>
 
-    <form id="quickForm" class="quick-add">
-      <input id="quickInput" type="text" placeholder="+ Captura rápida en esta vista (Enter para crear)..." maxlength="240" required>
-      <button type="submit" class="btn primary">Añadir</button>
-    </form>
+    <section class="list-sheet" aria-label="Lista de tareas">
+      <div class="sheet-head">
+        <div class="sheet-title-wrap">
+          <h2 id="activeListTitle" class="sheet-title">Destacadas</h2>
+          <span id="activeListCount" class="sheet-count">0</span>
+        </div>
+      </div>
 
-    <section id="taskList" class="task-list"></section>
+      <form id="quickForm" class="quick-add">
+        <span class="quick-plus" aria-hidden="true">+</span>
+        <input id="quickInput" type="text" placeholder="Agregar una tarea" maxlength="240" autocomplete="off" required>
+        <button type="submit" class="quick-submit" aria-label="Crear tarea">↵</button>
+      </form>
+
+      <div id="taskList" class="task-rows"></div>
+    </section>
   </main>
 
-  <div id="taskModal" class="modal-backdrop" role="dialog" aria-modal="true">
+  <div id="taskModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-card">
       <div class="modal-head">
-        <span id="modalTitle" class="modal-title">Tarea</span>
-        <button id="btnCloseModal" type="button" class="btn sm">✕</button>
+        <span id="modalTitle" class="modal-title">Detalles de la tarea</span>
+        <button id="btnCloseModal" type="button" class="btn-close" aria-label="Cerrar">✕</button>
       </div>
-      <form id="taskForm">
+      <form id="taskForm" class="modal-body">
         <div class="form-grid">
           <div class="form-full">
             <label class="field-lbl" for="fTitulo">Título</label>
-            <input id="fTitulo" type="text" required maxlength="240">
+            <input id="fTitulo" type="text" required maxlength="240" placeholder="¿Qué necesitas hacer?">
           </div>
           <div class="form-full">
-            <label class="field-lbl" for="fNotas">Notas</label>
-            <textarea id="fNotas" rows="2"></textarea>
+            <label class="field-lbl" for="fNotas">Detalles / Notas</label>
+            <textarea id="fNotas" rows="2" placeholder="Agregar detalles..."></textarea>
           </div>
+
           <div>
-            <label class="field-lbl" for="fLista">Pestaña / Lista</label>
+            <label class="field-lbl" for="fLista">Lista</label>
             <select id="fLista"></select>
           </div>
           <div>
             <label class="field-lbl" for="fPrio">Prioridad</label>
             <select id="fPrio">
-              <option value="1">1 — Crítica</option>
-              <option value="2">2 — Alta</option>
-              <option value="3">3 — Normal</option>
-              <option value="4">4 — Baja</option>
+              <option value="1">P1 — Crítica</option>
+              <option value="2">P2 — Alta</option>
+              <option value="3">P3 — Normal</option>
+              <option value="4">P4 — Baja</option>
             </select>
           </div>
+
           <div>
-            <label class="field-lbl" for="fFechaRec">Recordatorio (Fecha Hoy)</label>
+            <label class="field-lbl" for="fFechaRec">Recordatorio (Fecha)</label>
             <input id="fFechaRec" type="date">
           </div>
           <div>
             <label class="field-lbl" for="fHoraRec">Recordatorio (Hora)</label>
             <input id="fHoraRec" type="time">
           </div>
-          <div>
-            <label class="field-lbl" for="fFechaLim">Fecha Límite (Deadline real)</label>
+
+          <div class="form-full">
+            <label class="field-lbl" for="fFechaLim">Fecha límite (Deadline real)</label>
             <input id="fFechaLim" type="datetime-local">
           </div>
-          <div>
+
+          <div class="form-full">
             <label class="field-lbl" for="fRecTipo">Recurrencia</label>
             <select id="fRecTipo">
               <option value="none">Sin recurrencia</option>
               <option value="rutina_dif">Rutina Mar–Vie 06:20 / Sáb–Lun 08:10</option>
+              <option value="semanal_custom">Días de la semana personalizados</option>
               <option value="diaria">Diaria</option>
               <option value="cada_n_dias">Cada 3 días</option>
             </select>
           </div>
+
+          <div id="customDaysWrap" class="form-full custom-days" style="display:none">
+            <span class="field-lbl">Días activos</span>
+            <div class="days-row" id="fDaysRow">
+              <button type="button" class="day-chip" data-day="lun">L</button>
+              <button type="button" class="day-chip" data-day="mar">M</button>
+              <button type="button" class="day-chip" data-day="mie">X</button>
+              <button type="button" class="day-chip" data-day="jue">J</button>
+              <button type="button" class="day-chip" data-day="vie">V</button>
+              <button type="button" class="day-chip" data-day="sab">S</button>
+              <button type="button" class="day-chip" data-day="dom">D</button>
+            </div>
+          </div>
+
           <div>
             <label class="field-lbl" for="fArea">Área Marco</label>
             <select id="fArea"></select>
@@ -144,24 +160,35 @@
             </select>
           </div>
           <div>
-            <label class="field-lbl" for="fDuracion">Duración est. (min)</label>
+            <label class="field-lbl" for="fDuracion">Duración (min)</label>
             <input id="fDuracion" type="number" min="5" step="5" value="30">
           </div>
-          <div style="display:flex;align-items:end;padding-bottom:6px">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
-              <input id="fDestacada" type="checkbox"> ★ Destacada
+          <div class="star-check-wrap">
+            <label class="star-check">
+              <input id="fDestacada" type="checkbox">
+              <span>★ Destacada</span>
             </label>
           </div>
         </div>
+
+        <div id="modalSubsSection" class="modal-subs" style="display:none">
+          <span class="field-lbl">Subtareas</span>
+          <div id="modalSubsList" class="modal-subs-list"></div>
+          <div class="modal-sub-add">
+            <input id="modalSubInput" type="text" placeholder="Añadir subtarea..." maxlength="200">
+            <button id="btnModalAddSub" type="button" class="btn-secondary sm">+ Añadir</button>
+          </div>
+        </div>
+
         <div class="modal-foot">
-          <button id="btnArchiveTask" type="button" class="btn danger">Archivar</button>
-          <button type="submit" class="btn primary">Guardar cambios</button>
+          <button id="btnArchiveTask" type="button" class="btn-danger-ghost">Archivar</button>
+          <button type="submit" class="btn-primary">Guardar</button>
         </div>
       </form>
     </div>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="js/ui.js"></script>
 </body>
 </html>

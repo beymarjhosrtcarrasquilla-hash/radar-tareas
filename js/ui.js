@@ -1,4 +1,4 @@
-import { getSessionUser, signInWithPassword, signOut, supabase } from "./supabase-client.js";
+import { OWNER_USER_ID } from "./supabase-client.js";
 import {
   fetchAllData, ensureInitialLists, createList, createTask,
   updateTask, toggleCompleteTask, moveTaskToList, archiveTask, readOfflineCache
@@ -7,11 +7,12 @@ import { describeRecurrence, buildPresetRutinaDiferenciada } from "./recurrence.
 import { AREAS_MARCO, ESTADOS_EMOCIONALES, BLOQUES_TIEMPO, matchesDecisionFilter } from "./decision-filter.js";
 
 const state = {
-  user: null,
+  userId: OWNER_USER_ID,
   listas: [],
   tareas: [],
   activeTab: "hoy", // "hoy" | list.id
-  expandedParents: new Set(),
+  addingSubFor: new Set(),
+  collapsedParents: new Set(),
   showDone: false,
   marco: { enabled: false, area: "Todas", estado: "Todos", maxMin: null, carga: "Todas" },
   editingTask: null
@@ -19,12 +20,18 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  }[c]));
+}
+
 function toast(msg) {
   const el = $("toast");
   el.textContent = msg;
   el.style.display = "block";
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.style.display = "none"; }, 2600);
+  toast._t = setTimeout(() => { el.style.display = "none"; }, 2400);
 }
 
 function todayISO() {
@@ -33,14 +40,37 @@ function todayISO() {
   return new Date(d.getTime() - off).toISOString().slice(0, 10);
 }
 
-function deadlineBadge(fechaLimite) {
+function formatReminderPill(fecha, hora) {
+  if (!fecha && !hora) return "";
+  const hoy = todayISO();
+  let dateLbl = fecha || "";
+  if (fecha === hoy) {
+    dateLbl = "Hoy";
+  } else if (fecha) {
+    const dt = new Date(`${fecha}T12:00:00`);
+    dateLbl = dt.toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short" });
+  }
+  const timeLbl = hora ? formatTime12(String(hora).slice(0, 5)) : "";
+  return [dateLbl, timeLbl].filter(Boolean).join(" · ");
+}
+
+function formatTime12(hhmm) {
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  if (Number.isNaN(h)) return hhmm;
+  const suffix = h >= 12 ? "p. m." : "a. m.";
+  const h12 = h % 12 || 12;
+  return `${h12}:${mStr} ${suffix}`;
+}
+
+function deadlinePill(fechaLimite) {
   if (!fechaLimite) return "";
   const due = new Date(fechaLimite);
   const diffHours = (due.getTime() - Date.now()) / 3600000;
-  const label = due.toLocaleDateString("es-CO", { day: "2-digit", month: "short" });
-  if (diffHours < 0) return `<span class="badge due-over">⏰ Vencida (${label})</span>`;
-  if (diffHours <= 48) return `<span class="badge due-soon">⏰ Límite pronto (${label})</span>`;
-  return `<span class="badge due-ok">⏰ Límite ${label}</span>`;
+  const label = due.toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short" });
+  if (diffHours < 0) return `<span class="pill-chip due-over">Vencida · ${esc(label)}</span>`;
+  if (diffHours <= 48) return `<span class="pill-chip due-soon">Límite: ${esc(label)}</span>`;
+  return `<span class="pill-chip">Límite: ${esc(label)}</span>`;
 }
 
 function isHoyOrDestacada(t) {
@@ -68,26 +98,26 @@ function sortHoy(a, b) {
   return (a.orden || 100) - (b.orden || 100);
 }
 
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
-}
-
-function updateNetworkPill() {
+function updateNetworkPill(syncing = false) {
   const p = $("netPill");
   if (!p) return;
-  if (navigator.onLine) {
-    p.className = "pill ok";
-    p.textContent = "● Online · Sync";
+  if (!navigator.onLine) {
+    p.className = "sync-pill off";
+    p.innerHTML = `<span class="sync-dot"></span>Offline`;
+  } else if (syncing) {
+    p.className = "sync-pill ok";
+    p.innerHTML = `<span class="sync-dot"></span>Sync…`;
   } else {
-    p.className = "pill off";
-    p.textContent = "● Offline (Cola local)";
+    p.className = "sync-pill ok";
+    p.innerHTML = `<span class="sync-dot"></span>Sync`;
   }
 }
 
 async function refreshData() {
+  updateNetworkPill(true);
   try {
     const { listas, tareas } = await fetchAllData();
-    if (!listas.length && state.user) {
+    if (!listas.length) {
       await ensureInitialLists();
       const again = await fetchAllData();
       state.listas = again.listas;
@@ -101,126 +131,128 @@ async function refreshData() {
     if (cached) {
       state.listas = cached.listas || [];
       state.tareas = cached.tareas || [];
-      toast("Modo offline: mostrando caché local");
+      toast("Modo offline: caché local");
     } else {
-      toast(`Error cargando datos: ${err.message}`);
+      toast(`Error de sincronización: ${err.message}`);
     }
   }
+  updateNetworkPill(false);
   renderApp();
 }
 
 function renderTabs() {
-  const hoyCount = state.tareas.filter((t) => t.estado !== "completada" && isHoyOrDestacada(t)).length;
-  const listMap = new Map();
+  const hoyCount = state.tareas.filter((t) => !t.parent_id && t.estado !== "completada" && isHoyOrDestacada(t)).length;
+  const listCounts = new Map();
   for (const t of state.tareas) {
     if (!t.parent_id && t.estado !== "completada") {
-      listMap.set(t.lista_id, (listMap.get(t.lista_id) || 0) + 1);
+      listCounts.set(t.lista_id, (listCounts.get(t.lista_id) || 0) + 1);
     }
   }
 
   let html = `
-    <button class="tab hoy ${state.activeTab === "hoy" ? "active" : ""}" data-tab="hoy">
-      ★ Destacadas / Hoy <span class="tab-cnt">${hoyCount}</span>
+    <button type="button" class="tab ${state.activeTab === "hoy" ? "active" : ""}" data-tab="hoy" title="Destacadas / Hoy">
+      <span class="tab-star">★</span>
+      <span>Destacadas</span>
+      <span class="tab-cnt">${hoyCount}</span>
     </button>
   `;
+
   for (const l of state.listas) {
-    const cnt = listMap.get(l.id) || 0;
+    const cnt = listCounts.get(l.id) || 0;
     html += `
-      <button class="tab ${state.activeTab === l.id ? "active" : ""}" data-tab="${l.id}">
-        <span class="tab-dot" style="background:${esc(l.color)}"></span>
-        ${esc(l.nombre)}
-        <span class="tab-cnt">${cnt}</span>
+      <button type="button" class="tab ${state.activeTab === l.id ? "active" : ""}" data-tab="${l.id}">
+        <span>${esc(l.nombre)}</span>
+        ${cnt ? `<span class="tab-cnt">${cnt}</span>` : ""}
       </button>
     `;
   }
+
+  html += `<button type="button" class="tab tab-new" id="btnNewList">+ Nueva lista</button>`;
+
   $("tabsWrap").innerHTML = html;
-  $("tabsWrap").querySelectorAll(".tab").forEach((btn) => {
+  $("tabsWrap").querySelectorAll(".tab[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeTab = btn.dataset.tab;
       renderApp();
     });
   });
+
+  $("btnNewList")?.addEventListener("click", async () => {
+    const nombre = prompt("Nombre de la nueva lista:");
+    if (!nombre || !nombre.trim()) return;
+    try {
+      const l = await createList(state.userId, { nombre });
+      state.activeTab = l.id;
+      await refreshData();
+      toast(`Lista "${l.nombre}" creada`);
+    } catch (err) {
+      toast(err.message);
+    }
+  });
 }
 
-function renderSummary() {
-  const roots = state.tareas.filter((t) => !t.parent_id);
-  const active = roots.filter((t) => t.estado !== "completada");
-  const hoyPend = active.filter(isHoyOrDestacada).length;
-  const dest = active.filter((t) => t.es_destacada).length;
-  const vencidas = active.filter((t) => t.fecha_limite && new Date(t.fecha_limite).getTime() < Date.now()).length;
-  const proyectos = active.filter((t) => state.tareas.some((s) => s.parent_id === t.id)).length;
-
-  $("summaryStrip").innerHTML = `
-    <div class="stat-box"><div class="stat-val" style="color:var(--amb)">${hoyPend}</div><div class="stat-lbl">Hoy / Destacadas</div></div>
-    <div class="stat-box"><div class="stat-val" style="color:var(--cy)">${dest}</div><div class="stat-lbl">★ Fijadas</div></div>
-    <div class="stat-box"><div class="stat-val" style="color:var(--grn)">${proyectos}</div><div class="stat-lbl">Proyectos activos</div></div>
-    <div class="stat-box"><div class="stat-val" style="color:${vencidas ? "var(--red)" : "var(--dim)"}">${vencidas}</div><div class="stat-lbl">Vencidas</div></div>
-  `;
-}
-
-function renderTaskCard(task, subtasks, listById) {
+function renderTaskRow(task, subtasks, listById) {
   const isDone = task.estado === "completada";
   const hasSubs = subtasks.length > 0;
   const doneSubs = subtasks.filter((s) => s.estado === "completada").length;
-  const pct = hasSubs ? Number(task.progreso_pct || 0) : (isDone ? 100 : 0);
-  const expanded = state.expandedParents.has(task.id);
+  const pct = hasSubs ? Number(task.progreso_pct ?? Math.round((doneSubs * 100) / subtasks.length)) : (isDone ? 100 : 0);
+  const showSubBox = (hasSubs && !state.collapsedParents.has(task.id)) || state.addingSubFor.has(task.id);
   const listObj = listById.get(task.lista_id);
   const recDesc = describeRecurrence(task.recurrencia);
-
-  const prioLabel = task.prioridad_manual === 1 ? "P1 Crítica" : task.prioridad_manual === 2 ? "P2 Alta" : "";
-  const remText = task.fecha_recordatorio
-    ? `📅 ${task.fecha_recordatorio === todayISO() ? "Hoy" : task.fecha_recordatorio}${task.hora_recordatorio ? ` ${String(task.hora_recordatorio).slice(0, 5)}` : ""}`
-    : "";
+  const remText = formatReminderPill(task.fecha_recordatorio, task.hora_recordatorio);
 
   return `
-    <article class="task-card ${isDone ? "done" : ""} prio-${task.prioridad_manual || 3}" data-id="${task.id}">
-      <div class="task-top">
-        <input type="checkbox" class="chk js-toggle" ${isDone ? "checked" : ""} aria-label="Completar tarea">
-        <div class="task-main">
-          <div class="task-title-row">
-            <span class="task-title">${esc(task.titulo)}</span>
-            ${prioLabel ? `<span class="badge prio prio-${task.prioridad_manual}">${prioLabel}</span>` : ""}
-            ${state.activeTab === "hoy" && listObj ? `<span class="badge"><span class="tab-dot" style="background:${esc(listObj.color)}"></span>${esc(listObj.nombre)}</span>` : ""}
-          </div>
-          ${task.notas ? `<div style="font-size:12px;color:var(--dim);margin-top:4px">${esc(task.notas)}</div>` : ""}
-          <div class="task-meta">
-            ${remText ? `<span class="badge rem">${esc(remText)}</span>` : ""}
-            ${recDesc ? `<span class="badge rem">🔁 ${esc(recDesc)}</span>` : ""}
-            ${deadlineBadge(task.fecha_limite)}
-            <span class="badge marco">${esc(task.area_marco || "General")} · ${esc(task.carga_cognitiva || "media")} · ${task.duracion_est_min || 30}m</span>
-          </div>
-          ${hasSubs ? `
-            <div class="progress-wrap">
-              <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-              <span class="progress-txt">${doneSubs}/${subtasks.length} (${pct}%)</span>
+    <div class="task-row ${isDone ? "done" : ""}" data-id="${task.id}">
+      <div class="task-main-line">
+        <input type="checkbox" class="circle-chk js-toggle" ${isDone ? "checked" : ""} aria-label="Completar ${esc(task.titulo)}">
+        <div class="task-body js-edit">
+          <div class="task-title">${esc(task.titulo)}</div>
+          ${task.notas ? `<div class="task-notes">${esc(task.notas)}</div>` : ""}
+          ${(remText || recDesc || task.fecha_limite || (state.activeTab === "hoy" && listObj)) ? `
+            <div class="task-pills">
+              ${remText ? `<span class="pill-chip time">${esc(remText)}</span>` : ""}
+              ${recDesc ? `<span class="pill-chip">🔁 ${esc(recDesc)}</span>` : ""}
+              ${deadlinePill(task.fecha_limite)}
+              ${state.activeTab === "hoy" && listObj ? `
+                <span class="pill-chip list-tag">
+                  <span class="list-dot" style="background:${esc(listObj.color || "#60A5FA")}"></span>
+                  ${esc(listObj.nombre)}
+                </span>
+              ` : ""}
             </div>
           ` : ""}
-          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-            <button type="button" class="sub-toggle js-expand">
-              ${expanded ? "▾" : "▸"} ${hasSubs ? `Subtareas (${doneSubs}/${subtasks.length})` : "+ Añadir subtareas"}
-            </button>
-          </div>
-          ${expanded ? `
-            <div class="sub-list">
-              ${subtasks.map((s) => `
-                <label class="sub-item ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
-                  <input type="checkbox" class="chk js-sub-toggle" ${s.estado === "completada" ? "checked" : ""}>
-                  <span>${esc(s.titulo)}</span>
-                </label>
-              `).join("")}
-              <form class="sub-add js-sub-form">
-                <input type="text" placeholder="Nueva subtarea..." required maxlength="200">
-                <button type="submit" class="btn sm">+ Añadir</button>
-              </form>
+          ${hasSubs ? `
+            <div class="sub-progress">
+              <div class="sub-track"><div class="sub-fill" style="width:${pct}%"></div></div>
+              <span class="sub-pct">${pct}% (${doneSubs}/${subtasks.length})</span>
             </div>
           ` : ""}
         </div>
-        <div class="task-actions">
-          <button type="button" class="icon-btn star ${task.es_destacada ? "on" : ""} js-star" title="Destacar">${task.es_destacada ? "★" : "☆"}</button>
-          <button type="button" class="icon-btn js-edit" title="Editar">✎</button>
+        <div class="task-right">
+          ${!isDone ? `<button type="button" class="btn-sub-inline js-add-sub" title="Agregar subtarea">+ Subtarea</button>` : ""}
+          <button type="button" class="star-btn ${task.es_destacada ? "on" : ""} js-star" title="${task.es_destacada ? "Quitar de Destacadas" : "Destacar"}">
+            ${task.es_destacada ? "★" : "☆"}
+          </button>
         </div>
       </div>
-    </article>
+
+      ${showSubBox ? `
+        <div class="subtasks-box">
+          ${subtasks.map((s) => `
+            <label class="sub-row ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
+              <input type="checkbox" class="circle-chk sm js-sub-toggle" ${s.estado === "completada" ? "checked" : ""}>
+              <span class="sub-title">${esc(s.titulo)}</span>
+            </label>
+          `).join("")}
+          ${state.addingSubFor.has(task.id) ? `
+            <form class="sub-inline-form js-sub-form">
+              <input type="text" placeholder="Nueva subtarea..." required maxlength="200" autofocus>
+              <button type="submit">Agregar</button>
+            </form>
+          ` : ""}
+        </div>
+      ` : ""}
+    </div>
   `;
 }
 
@@ -237,8 +269,11 @@ function renderTasks() {
   let roots = state.tareas.filter((t) => !t.parent_id);
   if (state.activeTab === "hoy") {
     roots = roots.filter(isHoyOrDestacada).sort(sortHoy);
+    $("activeListTitle").textContent = "★ Destacadas";
   } else {
+    const activeList = listById.get(state.activeTab);
     roots = roots.filter((t) => t.lista_id === state.activeTab);
+    $("activeListTitle").textContent = activeList ? activeList.nombre : "Tareas";
   }
 
   roots = roots.filter((t) => matchesDecisionFilter(t, state.marco));
@@ -246,22 +281,23 @@ function renderTasks() {
   const pending = roots.filter((t) => t.estado !== "completada");
   const completed = roots.filter((t) => t.estado === "completada");
 
+  $("activeListCount").textContent = `${pending.length} pendiente${pending.length === 1 ? "" : "s"}`;
+
   let html = "";
   if (!pending.length) {
-    html += `<div class="empty-box">No hay tareas pendientes en esta vista con los filtros actuales.</div>`;
+    html += `<div class="empty-state">No hay tareas pendientes aquí. Escribe arriba para crear una.</div>`;
   } else {
-    html += pending.map((t) => renderTaskCard(t, subsByParent.get(t.id) || [], listById)).join("");
+    html += pending.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById)).join("");
   }
 
   if (completed.length) {
     html += `
-      <div class="section-hdr">
-        <span>Completadas (${completed.length})</span>
-        <button type="button" class="btn sm" id="btnToggleDone">${state.showDone ? "Ocultar" : "Mostrar"}</button>
-      </div>
+      <button type="button" class="done-accordion-btn" id="btnToggleDone">
+        <span>${state.showDone ? "▾" : "▸"} Completadas (${completed.length})</span>
+      </button>
     `;
     if (state.showDone) {
-      html += completed.map((t) => renderTaskCard(t, subsByParent.get(t.id) || [], listById)).join("");
+      html += completed.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById)).join("");
     }
   }
 
@@ -270,45 +306,47 @@ function renderTasks() {
 }
 
 function bindTaskEvents() {
-  const toggleBtn = $("btnToggleDone");
-  if (toggleBtn) {
-    toggleBtn.addEventListener("click", () => {
-      state.showDone = !state.showDone;
-      renderTasks();
-    });
-  }
+  $("btnToggleDone")?.addEventListener("click", () => {
+    state.showDone = !state.showDone;
+    renderTasks();
+  });
 
-  $("taskList").querySelectorAll(".task-card").forEach((card) => {
-    const id = card.dataset.id;
+  $("taskList").querySelectorAll(".task-row").forEach((row) => {
+    const id = row.dataset.id;
     const task = state.tareas.find((t) => t.id === id);
     if (!task) return;
 
-    card.querySelector(".js-toggle")?.addEventListener("change", async () => {
+    row.querySelector(".js-toggle")?.addEventListener("change", async () => {
       try {
         const res = await toggleCompleteTask(task);
-        if (res?.recurrente) toast(`Reprogramada para ${res.proxima_fecha} ${res.proxima_hora || ""}`);
+        if (res?.recurrente) toast(`Reprogramada para ${res.proxima_fecha}${res.proxima_hora ? ` ${String(res.proxima_hora).slice(0, 5)}` : ""}`);
         await refreshData();
       } catch (e) { toast(e.message); }
     });
 
-    card.querySelector(".js-star")?.addEventListener("click", async () => {
+    row.querySelector(".js-star")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
       try {
         await updateTask(id, { es_destacada: !task.es_destacada });
         await refreshData();
-      } catch (e) { toast(e.message); }
+      } catch (e2) { toast(e2.message); }
     });
 
-    card.querySelector(".js-expand")?.addEventListener("click", () => {
-      if (state.expandedParents.has(id)) state.expandedParents.delete(id);
-      else state.expandedParents.add(id);
+    row.querySelector(".js-add-sub")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (state.addingSubFor.has(id)) state.addingSubFor.delete(id);
+      else state.addingSubFor.add(id);
+      state.collapsedParents.delete(id);
       renderTasks();
+      const inp = $("taskList").querySelector(`.task-row[data-id="${id}"] .js-sub-form input`);
+      inp?.focus();
     });
 
-    card.querySelector(".js-edit")?.addEventListener("click", () => openTaskModal(task));
+    row.querySelector(".js-edit")?.addEventListener("click", () => openTaskModal(task));
 
-    card.querySelectorAll(".js-sub-toggle").forEach((chk) => {
+    row.querySelectorAll(".js-sub-toggle").forEach((chk) => {
       chk.addEventListener("change", async () => {
-        const subId = chk.closest(".sub-item").dataset.subid;
+        const subId = chk.closest(".sub-row").dataset.subid;
         const sub = state.tareas.find((s) => s.id === subId);
         if (!sub) return;
         try {
@@ -318,23 +356,60 @@ function bindTaskEvents() {
       });
     });
 
-    card.querySelector(".js-sub-form")?.addEventListener("submit", async (e) => {
+    row.querySelector(".js-sub-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const input = e.target.querySelector("input");
       const title = input.value.trim();
-      if (!title || !state.user) return;
+      if (!title) return;
       const existingSubs = state.tareas.filter((s) => s.parent_id === id);
       const nextOrder = (existingSubs.length + 1) * 100;
       try {
-        await createTask(state.user.id, {
+        await createTask(state.userId, {
           lista_id: task.lista_id,
           parent_id: id,
           titulo: title,
           orden: nextOrder,
           area_marco: task.area_marco
         });
-        state.expandedParents.add(id);
+        state.addingSubFor.delete(id);
         await refreshData();
+      } catch (err) { toast(err.message); }
+    });
+  });
+}
+
+function syncCustomDaysVisibility() {
+  const show = $("fRecTipo").value === "semanal_custom";
+  $("customDaysWrap").style.display = show ? "block" : "none";
+}
+
+function renderModalSubtasks(task) {
+  const sec = $("modalSubsSection");
+  if (!task) {
+    sec.style.display = "none";
+    return;
+  }
+  sec.style.display = "block";
+  const subs = state.tareas.filter((s) => s.parent_id === task.id);
+  $("modalSubsList").innerHTML = subs.length
+    ? subs.map((s) => `
+        <label class="modal-sub-item ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
+          <input type="checkbox" class="circle-chk sm js-modal-sub-chk" ${s.estado === "completada" ? "checked" : ""}>
+          <span>${esc(s.titulo)}</span>
+        </label>
+      `).join("")
+    : `<div style="font-size:12px;color:var(--txt-dim)">Sin subtareas aún.</div>`;
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-chk").forEach((chk) => {
+    chk.addEventListener("change", async () => {
+      const subId = chk.closest(".modal-sub-item").dataset.subid;
+      const sub = state.tareas.find((s) => s.id === subId);
+      if (!sub) return;
+      try {
+        await toggleCompleteTask(sub);
+        await refreshData();
+        const refreshed = state.tareas.find((t) => t.id === task.id);
+        if (refreshed) renderModalSubtasks(refreshed);
       } catch (err) { toast(err.message); }
     });
   });
@@ -343,7 +418,7 @@ function bindTaskEvents() {
 function openTaskModal(task = null) {
   state.editingTask = task;
   const isNew = !task;
-  $("modalTitle").textContent = isNew ? "Nueva Tarea / Proyecto" : "Editar Tarea";
+  $("modalTitle").textContent = isNew ? "Nueva tarea" : "Detalles de la tarea";
   $("fTitulo").value = task?.titulo || "";
   $("fNotas").value = task?.notas || "";
 
@@ -360,9 +435,23 @@ function openTaskModal(task = null) {
   $("fFechaLim").value = task?.fecha_limite ? new Date(task.fecha_limite).toISOString().slice(0, 16) : "";
 
   const rec = task?.recurrencia;
-  if (!rec) $("fRecTipo").value = "none";
-  else if (rec.tipo === "semanal_horarios") $("fRecTipo").value = "rutina_dif";
-  else $("fRecTipo").value = rec.tipo;
+  $("fDaysRow").querySelectorAll(".day-chip").forEach((b) => b.classList.remove("on"));
+  if (!rec) {
+    $("fRecTipo").value = "none";
+  } else if (rec.tipo === "semanal_horarios") {
+    const isPreset = rec.horarios?.mar === "06:20" && rec.horarios?.sab === "08:10";
+    if (isPreset) {
+      $("fRecTipo").value = "rutina_dif";
+    } else {
+      $("fRecTipo").value = "semanal_custom";
+      $("fDaysRow").querySelectorAll(".day-chip").forEach((b) => {
+        if (rec.horarios?.[b.dataset.day]) b.classList.add("on");
+      });
+    }
+  } else {
+    $("fRecTipo").value = rec.tipo;
+  }
+  syncCustomDaysVisibility();
 
   $("fArea").innerHTML = AREAS_MARCO.filter((a) => a !== "Todas").map((a) => `<option value="${a}">${a}</option>`).join("");
   $("fArea").value = task?.area_marco || "General";
@@ -370,6 +459,7 @@ function openTaskModal(task = null) {
   $("fDuracion").value = task?.duracion_est_min || 30;
 
   $("btnArchiveTask").style.display = isNew ? "none" : "inline-flex";
+  renderModalSubtasks(task);
   $("taskModal").classList.add("open");
 }
 
@@ -383,13 +473,7 @@ function renderMarcoControls() {
 }
 
 function renderApp() {
-  const signedIn = Boolean(state.user);
-  $("authView").style.display = signedIn ? "none" : "block";
-  $("mainView").style.display = signedIn ? "block" : "none";
-  if (!signedIn) return;
-
-  updateNetworkPill();
-  renderSummary();
+  updateNetworkPill(false);
   renderTabs();
   renderMarcoControls();
   renderTasks();
@@ -400,30 +484,21 @@ async function init() {
     navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
   }
 
-  window.addEventListener("online", async () => { updateNetworkPill(); await refreshData(); });
-  window.addEventListener("offline", updateNetworkPill);
+  window.addEventListener("online", async () => { updateNetworkPill(true); await refreshData(); });
+  window.addEventListener("offline", () => updateNetworkPill(false));
 
-  $("authForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    $("authErr").textContent = "";
-    try {
-      state.user = await signInWithPassword($("authEmail").value.trim(), $("authPass").value);
-      await refreshData();
-    } catch (err) {
-      $("authErr").textContent = err.message;
-    }
-  });
-
-  $("btnSignOut").addEventListener("click", async () => {
-    await signOut();
-    state.user = null;
+  // Primer pintado instantáneo desde caché offline mientras sincroniza la nube
+  const cached = readOfflineCache();
+  if (cached) {
+    state.listas = cached.listas || [];
+    state.tareas = cached.tareas || [];
     renderApp();
-  });
+  }
 
   $("btnMarco").addEventListener("click", () => {
     state.marco.enabled = !state.marco.enabled;
     $("marcoBar").classList.toggle("open", state.marco.enabled);
-    $("btnMarco").classList.toggle("marco-on", state.marco.enabled);
+    $("btnMarco").classList.toggle("active", state.marco.enabled);
     renderTasks();
   });
 
@@ -435,13 +510,14 @@ async function init() {
   $("quickForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const title = $("quickInput").value.trim();
-    if (!title || !state.user) return;
+    if (!title) return;
     const isHoy = state.activeTab === "hoy";
     const listaId = isHoy
       ? (state.listas.find((l) => l.slug === "pendientes")?.id || state.listas[0]?.id)
       : state.activeTab;
+    if (!listaId) return;
     try {
-      await createTask(state.user.id, {
+      await createTask(state.userId, {
         lista_id: listaId,
         titulo: title,
         es_destacada: isHoy,
@@ -453,26 +529,56 @@ async function init() {
   });
 
   $("btnNewTask").addEventListener("click", () => openTaskModal(null));
-  $("btnNewList").addEventListener("click", async () => {
-    const nombre = prompt("Nombre de la nueva pestaña / lista:");
-    if (!nombre || !nombre.trim() || !state.user) return;
+  $("btnCloseModal").addEventListener("click", () => $("taskModal").classList.remove("open"));
+  $("taskModal").addEventListener("click", (e) => {
+    if (e.target === $("taskModal")) $("taskModal").classList.remove("open");
+  });
+
+  $("fRecTipo").addEventListener("change", syncCustomDaysVisibility);
+  $("fDaysRow").querySelectorAll(".day-chip").forEach((btn) => {
+    btn.addEventListener("click", () => btn.classList.toggle("on"));
+  });
+
+  $("btnModalAddSub").addEventListener("click", async () => {
+    if (!state.editingTask) return;
+    const title = $("modalSubInput").value.trim();
+    if (!title) return;
+    const existingSubs = state.tareas.filter((s) => s.parent_id === state.editingTask.id);
     try {
-      const l = await createList(state.user.id, { nombre });
-      state.activeTab = l.id;
+      await createTask(state.userId, {
+        lista_id: state.editingTask.lista_id,
+        parent_id: state.editingTask.id,
+        titulo: title,
+        orden: (existingSubs.length + 1) * 100,
+        area_marco: state.editingTask.area_marco
+      });
+      $("modalSubInput").value = "";
       await refreshData();
-      toast(`Pestaña "${l.nombre}" creada`);
+      const refreshed = state.tareas.find((t) => t.id === state.editingTask.id);
+      if (refreshed) renderModalSubtasks(refreshed);
     } catch (err) { toast(err.message); }
   });
 
-  $("btnCloseModal").addEventListener("click", () => $("taskModal").classList.remove("open"));
   $("taskForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!state.user) return;
     const recTipo = $("fRecTipo").value;
+    const hora = $("fHoraRec").value || "07:00";
     let recurrencia = null;
-    if (recTipo === "rutina_dif") recurrencia = buildPresetRutinaDiferenciada();
-    else if (recTipo === "diaria") recurrencia = { tipo: "diaria", hora: $("fHoraRec").value || "07:00" };
-    else if (recTipo === "cada_n_dias") recurrencia = { tipo: "cada_n_dias", intervalo: 3, hora: $("fHoraRec").value || "19:00" };
+    if (recTipo === "rutina_dif") {
+      recurrencia = buildPresetRutinaDiferenciada();
+    } else if (recTipo === "semanal_custom") {
+      const horarios = {};
+      $("fDaysRow").querySelectorAll(".day-chip.on").forEach((b) => {
+        horarios[b.dataset.day] = hora;
+      });
+      if (Object.keys(horarios).length) {
+        recurrencia = { tipo: "semanal_horarios", zona_horaria: "America/Bogota", horarios };
+      }
+    } else if (recTipo === "diaria") {
+      recurrencia = { tipo: "diaria", hora };
+    } else if (recTipo === "cada_n_dias") {
+      recurrencia = { tipo: "cada_n_dias", intervalo: 3, hora };
+    }
 
     const payload = {
       lista_id: $("fLista").value,
@@ -497,7 +603,7 @@ async function init() {
         await updateTask(state.editingTask.id, payload);
         toast("Tarea actualizada");
       } else {
-        await createTask(state.user.id, payload);
+        await createTask(state.userId, payload);
         toast("Tarea creada");
       }
       $("taskModal").classList.remove("open");
@@ -515,18 +621,7 @@ async function init() {
     } catch (err) { toast(err.message); }
   });
 
-  try {
-    state.user = await getSessionUser();
-  } catch {
-    state.user = null;
-  }
-
-  supabase.auth.onAuthStateChange((_event, session) => {
-    state.user = session?.user || null;
-  });
-
-  if (state.user) await refreshData();
-  else renderApp();
+  await refreshData();
 }
 
 init();

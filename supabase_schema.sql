@@ -269,7 +269,7 @@ CREATE TRIGGER trg_tareas_auditoria
     FOR EACH ROW EXECUTE FUNCTION public.fn_auditar_tarea();
 
 -- ----------------------------------------------------------------------------
--- 5. ROW LEVEL SECURITY (RLS) — BLINDAJE PERSONAL
+-- 5. ROW LEVEL SECURITY (RLS) — BLINDAJE PERSONAL SIN LOGIN MANUAL
 -- ----------------------------------------------------------------------------
 ALTER TABLE public.listas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tareas ENABLE ROW LEVEL SECURITY;
@@ -277,33 +277,35 @@ ALTER TABLE public.historial_eventos ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "listas_select_own" ON public.listas;
 CREATE POLICY "listas_select_own" ON public.listas
-    FOR SELECT USING (auth.uid() = user_id);
+    FOR SELECT USING (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id);
 DROP POLICY IF EXISTS "listas_insert_own" ON public.listas;
 CREATE POLICY "listas_insert_own" ON public.listas
-    FOR INSERT WITH CHECK (auth.uid() = user_id);
+    FOR INSERT WITH CHECK (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id);
 DROP POLICY IF EXISTS "listas_update_own" ON public.listas;
 CREATE POLICY "listas_update_own" ON public.listas
-    FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+    FOR UPDATE
+    USING (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id)
+    WITH CHECK (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id);
 DROP POLICY IF EXISTS "listas_delete_own" ON public.listas;
-CREATE POLICY "listas_delete_own" ON public.listas
-    FOR DELETE USING (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "tareas_select_own" ON public.tareas;
 CREATE POLICY "tareas_select_own" ON public.tareas
-    FOR SELECT USING (auth.uid() = user_id);
+    FOR SELECT USING (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id);
 DROP POLICY IF EXISTS "tareas_insert_own" ON public.tareas;
 CREATE POLICY "tareas_insert_own" ON public.tareas
-    FOR INSERT WITH CHECK (auth.uid() = user_id);
+    FOR INSERT WITH CHECK (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id);
 DROP POLICY IF EXISTS "tareas_update_own" ON public.tareas;
 CREATE POLICY "tareas_update_own" ON public.tareas
-    FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+    FOR UPDATE
+    USING (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id)
+    WITH CHECK (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "historial_select_own" ON public.historial_eventos;
 CREATE POLICY "historial_select_own" ON public.historial_eventos
-    FOR SELECT USING (auth.uid() = user_id);
+    FOR SELECT USING (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id);
 DROP POLICY IF EXISTS "historial_insert_own" ON public.historial_eventos;
 CREATE POLICY "historial_insert_own" ON public.historial_eventos
-    FOR INSERT WITH CHECK (auth.uid() = user_id);
+    FOR INSERT WITH CHECK (user_id = 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid OR auth.uid() = user_id);
 
 -- ----------------------------------------------------------------------------
 -- 6. RPCs SEGUROS PARA OPERACIONES COMPUESTAS
@@ -315,11 +317,8 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    v_uid UUID := auth.uid();
+    v_uid UUID := COALESCE(auth.uid(), 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid);
 BEGIN
-    IF v_uid IS NULL THEN
-        RAISE EXCEPTION 'Usuario no autenticado';
-    END IF;
 
     INSERT INTO public.listas (user_id, nombre, slug, icono, color, orden, es_sistema)
     VALUES
@@ -343,21 +342,15 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    v_uid UUID := auth.uid();
+    v_uid UUID := COALESCE(auth.uid(), 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid);
 BEGIN
-    IF v_uid IS NOT NULL THEN
-        IF NOT EXISTS (SELECT 1 FROM public.listas WHERE id = p_nueva_lista_id AND user_id = v_uid) THEN
-            RAISE EXCEPTION 'Lista destino no válida o sin permisos';
-        END IF;
-        UPDATE public.tareas
-        SET lista_id = p_nueva_lista_id
-        WHERE (id = p_tarea_id OR parent_id = p_tarea_id)
-          AND user_id = v_uid;
-    ELSE
-        UPDATE public.tareas
-        SET lista_id = p_nueva_lista_id
-        WHERE id = p_tarea_id OR parent_id = p_tarea_id;
+    IF NOT EXISTS (SELECT 1 FROM public.listas WHERE id = p_nueva_lista_id AND user_id = v_uid) THEN
+        RAISE EXCEPTION 'Lista destino no válida o sin permisos';
     END IF;
+    UPDATE public.tareas
+    SET lista_id = p_nueva_lista_id
+    WHERE (id = p_tarea_id OR parent_id = p_tarea_id)
+      AND user_id = v_uid;
 END;
 $$;
 
@@ -371,7 +364,7 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    v_uid UUID := auth.uid();
+    v_uid UUID := COALESCE(auth.uid(), 'ecefb681-a02f-4619-a33c-548da88c27f8'::uuid);
     v_t RECORD;
     v_rec JSONB;
     v_tipo TEXT;
@@ -390,7 +383,7 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Tarea no encontrada';
     END IF;
-    IF v_uid IS NOT NULL AND v_t.user_id <> v_uid THEN
+    IF v_t.user_id <> v_uid THEN
         RAISE EXCEPTION 'Sin permisos';
     END IF;
 
