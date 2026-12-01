@@ -1,7 +1,7 @@
 import { OWNER_USER_ID } from "./supabase-client.js";
 import {
   fetchAllData, ensureInitialLists, createList, createTask,
-  updateTask, toggleCompleteTask, moveTaskToList, archiveTask,
+  updateTask, toggleCompleteTask, moveTaskToList, archiveTask, restoreTask,
   readOfflineCache, writeOfflineCache, recalcLocalParentProgress
 } from "./tasks-service.js";
 import { describeRecurrence, buildPresetRutinaDiferenciada } from "./recurrence.js";
@@ -16,7 +16,8 @@ const state = {
   userId: OWNER_USER_ID,
   listas: [],
   tareas: [],
-  activeTab: "hoy", // "hoy" | list.id
+  archived: [],
+  activeTab: "hoy", // "hoy" | "archivados" | list.id
   addingSubFor: new Set(),
   collapsedParents: new Set(),
   showDone: false,
@@ -123,21 +124,24 @@ function updateNetworkPill(syncing = false) {
 async function refreshData() {
   updateNetworkPill(true);
   try {
-    const { listas, tareas } = await fetchAllData();
+    const { listas, tareas, archived } = await fetchAllData();
     if (!listas.length) {
       await ensureInitialLists();
       const again = await fetchAllData();
       state.listas = again.listas;
       state.tareas = again.tareas;
+      state.archived = again.archived || [];
     } else {
       state.listas = listas;
       state.tareas = tareas;
+      state.archived = archived || [];
     }
   } catch (err) {
     const cached = readOfflineCache();
     if (cached) {
       state.listas = cached.listas || [];
       state.tareas = cached.tareas || [];
+      state.archived = cached.archived || [];
       toast("Modo offline: caché local");
     } else {
       toast(`Error de sincronización: ${err.message}`);
@@ -174,7 +178,13 @@ function renderTabs() {
     `;
   }
 
-  html += `<button type="button" class="tab tab-new" id="btnNewList">+ Nueva lista</button>`;
+  html += `
+    <button type="button" class="tab ${state.activeTab === "archivados" ? "active" : ""}" data-tab="archivados" title="Tareas y subtareas archivadas">
+      <span>Archivados</span>
+      ${state.archived.length ? `<span class="tab-cnt">${state.archived.length}</span>` : ""}
+    </button>
+    <button type="button" class="tab tab-new" id="btnNewList">+ Nueva lista</button>
+  `;
 
   $("tabsWrap").innerHTML = html;
   $("tabsWrap").querySelectorAll(".tab[data-tab]").forEach((btn) => {
@@ -270,6 +280,7 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
           ${subtasks.map((s) => {
             const isSubEditing = state.editingSubId === s.id;
             const subPrio = s.prioridad_manual && s.prioridad_manual <= 2 ? `<span class="prio-dot p${s.prioridad_manual}">P${s.prioridad_manual}</span>` : "";
+            const subRem = formatReminderPill(s.fecha_recordatorio, s.hora_recordatorio);
             return `
             <div class="sub-row ${s.estado === "completada" ? "done" : ""} ${isSubEditing ? "editing" : ""}" data-subid="${s.id}">
               <input type="checkbox" class="circle-chk sm js-sub-toggle" ${s.estado === "completada" ? "checked" : ""} aria-label="Completar subtarea ${esc(s.titulo)}">
@@ -280,7 +291,7 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
                   <button type="button" class="btn-sub-act js-sub-edit-cancel" title="Cancelar">✕</button>
                 </form>
               ` : `
-                <span class="sub-title js-sub-edit" title="Tocar para editar">${subPrio}${esc(s.titulo)}</span>
+                <span class="sub-title js-sub-edit" title="Tocar para editar">${subPrio}${esc(s.titulo)}${subRem ? ` <span class="sub-rem-tag">${esc(subRem)}</span>` : ""}</span>
                 <div class="sub-actions">
                   <button type="button" class="btn-sub-act js-sub-star ${s.es_destacada ? "on" : ""}" title="${s.es_destacada ? "Quitar destacada" : "Destacar subtarea"}" aria-label="Destacar subtarea">${s.es_destacada ? "★" : "☆"}</button>
                   <button type="button" class="btn-sub-act js-sub-edit" title="Editar subtarea" aria-label="Editar subtarea">
@@ -377,8 +388,72 @@ function renderCapacityAndSuggestion(analysis, suggestion) {
   });
 }
 
+function renderArchivedRow(task, listById, allById) {
+  const listObj = listById.get(task.lista_id);
+  const parentObj = task.parent_id ? allById.get(task.parent_id) : null;
+  const remText = formatReminderPill(task.fecha_recordatorio, task.hora_recordatorio);
+  const archDate = task.updated_at ? new Date(task.updated_at).toLocaleDateString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+
+  return `
+    <div class="task-row archived-row" data-arch-id="${task.id}">
+      <div class="task-main-line">
+        <div class="task-body">
+          <div class="task-title">${esc(task.titulo)}</div>
+          <div class="task-pills">
+            ${parentObj ? `<span class="pill-chip area-tag">Subtarea de: ${esc(parentObj.titulo)}</span>` : ""}
+            ${listObj ? `<span class="pill-chip list-tag"><span class="list-dot" style="background:${esc(listObj.color || "#60A5FA")}"></span>${esc(listObj.nombre)}</span>` : ""}
+            ${remText ? `<span class="pill-chip time">${esc(remText)}</span>` : ""}
+            ${archDate ? `<span class="pill-chip">Archivada: ${esc(archDate)}</span>` : ""}
+          </div>
+        </div>
+        <div class="task-right">
+          <button type="button" class="btn-restore js-restore-arch" data-id="${task.id}" title="Restaurar a pendiente">↩ Restaurar</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function handleRestoreArchived(id) {
+  const item = state.archived.find((t) => t.id === id);
+  if (!item) return;
+  try {
+    item.estado = "pendiente";
+    item.completada_at = null;
+    state.archived = state.archived.filter((t) => t.id !== id);
+    state.tareas.push(item);
+    if (item.parent_id) recalcLocalParentProgress(state.tareas, item.parent_id);
+    writeOfflineCache(state.listas, state.tareas, state.archived);
+    await restoreTask(id);
+    if (navigator.onLine) await refreshData();
+    else renderApp();
+    toast(item.parent_id ? "Subtarea restaurada" : "Tarea restaurada");
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
 function renderTasks() {
   const listById = new Map(state.listas.map((l) => [l.id, l]));
+  const quickForm = $("quickForm");
+
+  if (state.activeTab === "archivados") {
+    if (quickForm) quickForm.style.display = "none";
+    renderCapacityAndSuggestion({ marginTodayMin: 0, plannedTodayMin: 0 }, { task: null });
+    $("activeListTitle").textContent = "🗄 Archivados";
+    const sortedArch = [...state.archived].sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+    $("activeListCount").textContent = `${sortedArch.length} archivada${sortedArch.length === 1 ? "" : "s"}`;
+    const allById = new Map([...state.tareas, ...state.archived].map((t) => [t.id, t]));
+    $("taskList").innerHTML = sortedArch.length
+      ? sortedArch.map((t) => renderArchivedRow(t, listById, allById)).join("")
+      : `<div class="empty-state">No hay tareas ni subtareas archivadas.</div>`;
+    $("taskList").querySelectorAll(".js-restore-arch").forEach((btn) => {
+      btn.addEventListener("click", () => handleRestoreArchived(btn.dataset.id));
+    });
+    return;
+  }
+
+  if (quickForm) quickForm.style.display = "flex";
   const subsByParent = new Map();
   for (const t of state.tareas) {
     if (t.parent_id) {
@@ -453,7 +528,7 @@ async function syncSubtaskLocalAndRemote(parentId, subId, localUpdater, remoteCa
   if (!sub) return;
   localUpdater(sub);
   recalcLocalParentProgress(state.tareas, parentId);
-  writeOfflineCache(state.listas, state.tareas);
+  writeOfflineCache(state.listas, state.tareas, state.archived);
   try {
     await remoteCall();
     if (navigator.onLine) {
@@ -649,6 +724,7 @@ function bindTaskEvents() {
       btn.addEventListener("click", async (e) => {
         e.stopPropagation();
         const subId = btn.closest(".sub-row").dataset.subid;
+        const subObj = state.tareas.find((t) => t.id === subId);
         await syncSubtaskLocalAndRemote(
           id,
           subId,
@@ -656,8 +732,11 @@ function bindTaskEvents() {
           () => archiveTask(subId),
           "Subtarea archivada"
         );
-        state.tareas = state.tareas.filter((t) => t.estado !== "archivada");
-        writeOfflineCache(state.listas, state.tareas);
+        if (subObj) {
+          state.tareas = state.tareas.filter((t) => t.id !== subId);
+          if (!state.archived.some((a) => a.id === subId)) state.archived.unshift({ ...subObj, estado: "archivada" });
+          writeOfflineCache(state.listas, state.tareas, state.archived);
+        }
       });
     });
 
@@ -699,28 +778,66 @@ function renderModalSubtasks(task) {
   const subs = state.tareas
     .filter((s) => s.parent_id === task.id && s.estado !== "archivada")
     .sort((a, b) => (a.orden || 100) - (b.orden || 100));
+  const archSubs = state.archived.filter((s) => s.parent_id === task.id);
   const doneSubs = subs.filter((s) => s.estado === "completada").length;
   const pct = subs.length ? Math.round((doneSubs * 100) / subs.length) : 0;
   const progEl = $("modalSubsProg");
   if (progEl) progEl.textContent = subs.length ? `${pct}% (${doneSubs}/${subs.length})` : "0%";
 
-  $("modalSubsList").innerHTML = subs.length
+  const subsHtml = subs.length
     ? subs.map((s, idx) => `
         <div class="modal-sub-item ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
-          <input type="checkbox" class="circle-chk sm js-modal-sub-chk" ${s.estado === "completada" ? "checked" : ""} aria-label="Completar ${esc(s.titulo)}">
-          <input type="text" class="modal-sub-title-input js-modal-sub-title" value="${esc(s.titulo)}" maxlength="200" aria-label="Título de subtarea">
-          <div class="modal-sub-actions">
-            <button type="button" class="btn-sub-prio js-modal-sub-prio p${s.prioridad_manual || 3}" title="Cambiar prioridad">P${s.prioridad_manual || 3}</button>
-            <button type="button" class="btn-sub-act js-modal-sub-star ${s.es_destacada ? "on" : ""}" title="${s.es_destacada ? "Quitar destacada" : "Destacar"}" aria-label="Destacar">${s.es_destacada ? "★" : "☆"}</button>
-            <button type="button" class="btn-sub-act js-modal-sub-up" ${idx === 0 ? "disabled" : ""} title="Subir" aria-label="Subir subtarea">↑</button>
-            <button type="button" class="btn-sub-act js-modal-sub-down" ${idx === subs.length - 1 ? "disabled" : ""} title="Bajar" aria-label="Bajar subtarea">↓</button>
-            <button type="button" class="btn-sub-act danger js-modal-sub-arch" title="Archivar subtarea" aria-label="Archivar subtarea">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>
-            </button>
+          <div class="modal-sub-top">
+            <input type="checkbox" class="circle-chk sm js-modal-sub-chk" ${s.estado === "completada" ? "checked" : ""} aria-label="Completar ${esc(s.titulo)}">
+            <input type="text" class="modal-sub-title-input js-modal-sub-title" value="${esc(s.titulo)}" maxlength="200" aria-label="Título de subtarea">
+            <div class="modal-sub-actions">
+              <select class="sub-prio-sel js-modal-sub-prio p${s.prioridad_manual || 3}" title="Prioridad" aria-label="Prioridad">
+                ${[1, 2, 3, 4].map((p) => `<option value="${p}" ${(s.prioridad_manual || 3) === p ? "selected" : ""}>P${p}</option>`).join("")}
+              </select>
+              <button type="button" class="btn-sub-act js-modal-sub-star ${s.es_destacada ? "on" : ""}" title="${s.es_destacada ? "Quitar destacada" : "Destacar"}" aria-label="Destacar">${s.es_destacada ? "★" : "☆"}</button>
+              <button type="button" class="btn-sub-act js-modal-sub-up" ${idx === 0 ? "disabled" : ""} title="Subir" aria-label="Subir subtarea">↑</button>
+              <button type="button" class="btn-sub-act js-modal-sub-down" ${idx === subs.length - 1 ? "disabled" : ""} title="Bajar" aria-label="Bajar subtarea">↓</button>
+              <button type="button" class="btn-sub-act danger js-modal-sub-arch" title="Archivar subtarea" aria-label="Archivar subtarea">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>
+              </button>
+            </div>
+          </div>
+          <div class="modal-sub-meta">
+            <label class="sub-meta-field" title="Fecha recordatorio">
+              <span class="sub-meta-lbl">📅</span>
+              <input type="date" class="sub-meta-input js-modal-sub-date" value="${esc(s.fecha_recordatorio || "")}">
+            </label>
+            <label class="sub-meta-field" title="Hora recordatorio">
+              <span class="sub-meta-lbl">⏰</span>
+              <input type="time" class="sub-meta-input js-modal-sub-time" value="${esc(s.hora_recordatorio ? String(s.hora_recordatorio).slice(0, 5) : "")}">
+            </label>
+            <label class="sub-meta-field" title="Duración estimada (min)">
+              <span class="sub-meta-lbl">⏱</span>
+              <input type="number" min="5" step="5" class="sub-meta-input sub-dur js-modal-sub-dur" value="${Number(s.duracion_est_min || 30)}">
+            </label>
+            <select class="sub-meta-input js-modal-sub-carga" title="Carga cognitiva" aria-label="Carga cognitiva">
+              <option value="baja" ${(s.carga_cognitiva || "media") === "baja" ? "selected" : ""}>Baja</option>
+              <option value="media" ${(s.carga_cognitiva || "media") === "media" ? "selected" : ""}>Media</option>
+              <option value="alta" ${(s.carga_cognitiva || "media") === "alta" ? "selected" : ""}>Alta</option>
+            </select>
           </div>
         </div>
       `).join("")
     : `<div style="font-size:12px;color:var(--txt-dim)">Sin subtareas aún.</div>`;
+
+  const archHtml = archSubs.length
+    ? `<div class="modal-sub-arch-box">
+        <div class="modal-sub-arch-head">🗄 Subtareas archivadas (${archSubs.length})</div>
+        ${archSubs.map((s) => `
+          <div class="modal-sub-arch-row" data-subid="${s.id}">
+            <span class="modal-sub-arch-title">${esc(s.titulo)}</span>
+            <button type="button" class="btn-restore sm js-modal-sub-restore" data-id="${s.id}">↩ Restaurar</button>
+          </div>
+        `).join("")}
+      </div>`
+    : "";
+
+  $("modalSubsList").innerHTML = subsHtml + archHtml;
 
   const refreshModal = () => {
     const refreshed = state.tareas.find((t) => t.id === task.id);
@@ -773,18 +890,84 @@ function renderModalSubtasks(task) {
     });
   });
 
-  $("modalSubsList").querySelectorAll(".js-modal-sub-prio").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const subId = btn.closest(".modal-sub-item").dataset.subid;
-      const sub = state.tareas.find((s) => s.id === subId);
-      if (!sub) return;
-      const nextPrio = ((Number(sub.prioridad_manual || 3)) % 4) + 1;
+  $("modalSubsList").querySelectorAll(".js-modal-sub-prio").forEach((sel) => {
+    sel.addEventListener("change", async () => {
+      const subId = sel.closest(".modal-sub-item").dataset.subid;
+      const nextPrio = Number(sel.value || 3);
       await syncSubtaskLocalAndRemote(
         task.id,
         subId,
         (s) => { s.prioridad_manual = nextPrio; },
-        () => updateTask(subId, { prioridad_manual: nextPrio })
+        () => updateTask(subId, { prioridad_manual: nextPrio }),
+        `Prioridad P${nextPrio}`
       );
+      refreshModal();
+    });
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-date").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      const subId = inp.closest(".modal-sub-item").dataset.subid;
+      const val = inp.value || null;
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.fecha_recordatorio = val; },
+        () => updateTask(subId, { fecha_recordatorio: val }),
+        "Fecha de subtarea guardada"
+      );
+      refreshModal();
+    });
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-time").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      const subId = inp.closest(".modal-sub-item").dataset.subid;
+      const val = inp.value || null;
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.hora_recordatorio = val; },
+        () => updateTask(subId, { hora_recordatorio: val }),
+        "Hora de subtarea guardada"
+      );
+      refreshModal();
+    });
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-dur").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      const subId = inp.closest(".modal-sub-item").dataset.subid;
+      const val = Math.max(5, Number(inp.value) || 30);
+      inp.value = String(val);
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.duracion_est_min = val; },
+        () => updateTask(subId, { duracion_est_min: val }),
+        "Duración actualizada"
+      );
+      refreshModal();
+    });
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-carga").forEach((sel) => {
+    sel.addEventListener("change", async () => {
+      const subId = sel.closest(".modal-sub-item").dataset.subid;
+      const val = sel.value || "media";
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.carga_cognitiva = val; },
+        () => updateTask(subId, { carga_cognitiva: val })
+      );
+      refreshModal();
+    });
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-restore").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await handleRestoreArchived(btn.dataset.id);
       refreshModal();
     });
   });
@@ -839,6 +1022,7 @@ function renderModalSubtasks(task) {
   $("modalSubsList").querySelectorAll(".js-modal-sub-arch").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const subId = btn.closest(".modal-sub-item").dataset.subid;
+      const subObj = state.tareas.find((t) => t.id === subId);
       await syncSubtaskLocalAndRemote(
         task.id,
         subId,
@@ -846,8 +1030,11 @@ function renderModalSubtasks(task) {
         () => archiveTask(subId),
         "Subtarea archivada"
       );
-      state.tareas = state.tareas.filter((t) => t.estado !== "archivada");
-      writeOfflineCache(state.listas, state.tareas);
+      if (subObj) {
+        state.tareas = state.tareas.filter((t) => t.id !== subId);
+        if (!state.archived.some((a) => a.id === subId)) state.archived.unshift({ ...subObj, estado: "archivada" });
+        writeOfflineCache(state.listas, state.tareas, state.archived);
+      }
       refreshModal();
     });
   });
@@ -860,7 +1047,7 @@ function openTaskModal(task = null) {
   $("fTitulo").value = task?.titulo || "";
   $("fNotas").value = task?.notas || "";
 
-  const defaultLista = state.activeTab !== "hoy"
+  const defaultLista = (state.activeTab !== "hoy" && state.activeTab !== "archivados")
     ? state.activeTab
     : (state.listas.find((l) => l.slug === "pendientes")?.id || state.listas[0]?.id || "");
   $("fLista").innerHTML = state.listas.map((l) => `<option value="${l.id}">${esc(l.nombre)}</option>`).join("");
@@ -934,18 +1121,21 @@ async function init() {
     document.querySelectorAll(".task-menu-pop").forEach((m) => m.remove());
   });
 
-  // Sincronización profunda desde Marco de Decisión (?area=...&estado=...&tiempo=...)
+  // Sincronización profunda desde Marco de Decisión (?area=...&estado=...&tiempo=...&carga=...)
   const params = new URLSearchParams(window.location.search);
   const qArea = params.get("area");
   const qEstado = params.get("estado");
   const qTiempo = params.get("tiempo");
-  if (qArea || qEstado || qTiempo) {
+  const qCarga = params.get("carga");
+  if (qArea || qEstado || qTiempo || qCarga) {
     state.marco.enabled = true;
     if (qArea && AREAS_MARCO.includes(qArea)) state.marco.area = qArea;
     if (qEstado && ESTADOS_EMOCIONALES.includes(qEstado)) state.marco.estado = qEstado;
     if (qTiempo) state.marco.maxMin = Number(qTiempo) || null;
+    if (qCarga && ["Todas", "baja", "media", "alta"].includes(qCarga)) state.marco.carga = qCarga;
     $("marcoBar").classList.add("open");
     $("btnMarco").classList.add("active");
+    if ($("mCarga")) $("mCarga").value = state.marco.carga;
   }
 
   // Primer pintado instantáneo desde caché offline mientras sincroniza la nube
@@ -953,6 +1143,7 @@ async function init() {
   if (cached) {
     state.listas = cached.listas || [];
     state.tareas = cached.tareas || [];
+    state.archived = cached.archived || [];
     renderApp();
   }
 
@@ -961,6 +1152,22 @@ async function init() {
     $("marcoBar").classList.toggle("open", state.marco.enabled);
     $("btnMarco").classList.toggle("active", state.marco.enabled);
     renderTasks();
+  });
+
+  $("btnMarcoExec")?.addEventListener("click", () => {
+    state.marco.enabled = true;
+    if (state.activeTab === "archivados") state.activeTab = "hoy";
+    renderApp();
+    const firstRow = $("taskList").querySelector(".task-row:not(.done)");
+    if (firstRow) {
+      firstRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      firstRow.classList.add("sug-pulse");
+      setTimeout(() => firstRow.classList.remove("sug-pulse"), 1800);
+      const tTitle = firstRow.querySelector(".task-title")?.textContent?.trim() || "Tarea";
+      toast(`▶ Ejecutando filtro: ${tTitle}`);
+    } else {
+      toast("Sin tareas pendientes para esa combinación");
+    }
   });
 
   $("btnMarcoReset")?.addEventListener("click", () => {

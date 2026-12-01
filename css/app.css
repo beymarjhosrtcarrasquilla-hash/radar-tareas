@@ -1335,12 +1335,137 @@ select:focus, input:focus, textarea:focus {
 
 .modal-sub-item {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(168, 85, 247, 0.16);
+}
+.modal-sub-top {
+  display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  width: 100%;
+}
+.modal-sub-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: 26px;
+}
+.sub-meta-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(9, 6, 18, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  padding: 2px 6px;
+}
+.sub-meta-lbl {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.sub-meta-input {
+  background: transparent;
+  border: none;
+  color: var(--txt-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 3px;
+  outline: none;
+  min-height: 24px;
+}
+select.sub-meta-input {
+  background: rgba(9, 6, 18, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  padding: 2px 6px;
+  min-height: 28px;
+}
+.sub-dur {
+  width: 44px;
+  text-align: right;
+}
+.sub-prio-sel {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 6px;
+  min-height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(21, 14, 38, 0.9);
+  color: var(--txt-2);
+  cursor: pointer;
+}
+.sub-prio-sel.p1 { color: var(--coral); border-color: rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.12); }
+.sub-prio-sel.p2 { color: var(--amber); border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.12); }
+.sub-rem-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.btn-restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  min-height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.12);
+  color: #34d399;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-restore:hover {
+  background: rgba(52, 211, 153, 0.22);
+}
+.btn-restore.sm {
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 11px;
+}
+.archived-row {
+  opacity: 0.92;
+}
+.modal-sub-arch-box {
+  margin-top: 10px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(9, 6, 18, 0.55);
+  border: 1px dashed rgba(192, 132, 252, 0.24);
+}
+.modal-sub-arch-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--txt-dim);
+  margin-bottom: 6px;
+}
+.modal-sub-arch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+.modal-sub-arch-title {
+  font-size: 12px;
+  color: var(--txt-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .modal-sub-title-input {
   flex: 1;
@@ -1381,11 +1506,12 @@ select:focus, input:focus, textarea:focus {
 @media (max-width: 768px) {
   .subtasks-box { padding: 2px 12px 10px 36px; }
   .btn-sub-act,
-  .btn-sub-prio {
+  .btn-sub-prio,
+  .sub-prio-sel {
     min-width: 32px;
     min-height: 32px;
   }
-  .modal-sub-item {
+  .modal-sub-top {
     flex-wrap: wrap;
   }
   .modal-sub-title-input {
@@ -1393,6 +1519,9 @@ select:focus, input:focus, textarea:focus {
   }
   .modal-sub-actions {
     margin-left: 26px;
+  }
+  .modal-sub-meta {
+    padding-left: 0;
   }
 }
 

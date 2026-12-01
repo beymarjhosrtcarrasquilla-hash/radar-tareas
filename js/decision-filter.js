@@ -3,6 +3,7 @@
  */
 export const AREAS_MARCO = [
   "Todas",
+  "Rutina",
   "Estudio",
   "ON RAD4R",
   "Trabajo / GN 125",

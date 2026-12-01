@@ -12,12 +12,13 @@ export function readOfflineCache() {
   }
 }
 
-export function writeOfflineCache(listas, tareas) {
+export function writeOfflineCache(listas, tareas, archived = []) {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
       updatedAt: new Date().toISOString(),
       listas,
-      tareas
+      tareas,
+      archived
     }));
   } catch {
     // ignore storage quota errors
@@ -76,7 +77,6 @@ export async function fetchAllData() {
     supabase
       .from("tareas")
       .select("*")
-      .neq("estado", "archivada")
       .order("orden", { ascending: true })
       .order("created_at", { ascending: true })
   ]);
@@ -85,9 +85,11 @@ export async function fetchAllData() {
   if (resTareas.error) throw resTareas.error;
 
   const listas = resListas.data || [];
-  const tareas = resTareas.data || [];
-  writeOfflineCache(listas, tareas);
-  return { listas, tareas };
+  const allTareas = resTareas.data || [];
+  const tareas = allTareas.filter((t) => t.estado !== "archivada");
+  const archived = allTareas.filter((t) => t.estado === "archivada");
+  writeOfflineCache(listas, tareas, archived);
+  return { listas, tareas, archived };
 }
 
 export async function ensureInitialLists() {
@@ -182,6 +184,10 @@ export async function moveTaskToList(tareaId, nuevaListaId) {
 
 export async function archiveTask(id) {
   return updateTask(id, { estado: "archivada" });
+}
+
+export async function restoreTask(id) {
+  return updateTask(id, { estado: "pendiente", completada_at: null });
 }
 
 export function recalcLocalParentProgress(tareas, parentId) {
