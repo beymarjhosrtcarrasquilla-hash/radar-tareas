@@ -1389,6 +1389,18 @@ select.sub-meta-input {
   width: 44px;
   text-align: right;
 }
+.sub-forecast-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #c084fc;
+  background: rgba(168, 85, 247, 0.14);
+  border: 1px solid rgba(168, 85, 247, 0.34);
+}
 .sub-prio-sel {
   font-family: var(--font-mono);
   font-size: 11px;

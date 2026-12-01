@@ -215,10 +215,35 @@ export function getExerciseDayContext(now = new Date()) {
   return { mode: "street", label: "Domingo recreativo / deporte en la calle con amigos" };
 }
 
-export function computeRemainingMinutes(task) {
-  const est = Math.max(5, Number(task.duracion_est_min || 30));
+export const COMPLEXITY_PRESETS = {
+  baja: { label: "Baja (~15m)", carga: "baja", minutes: 15 },
+  media: { label: "Media (~30m)", carga: "media", minutes: 30 },
+  alta: { label: "Alta (~60m)", carga: "alta", minutes: 60 },
+  critica: { label: "Compleja (~90m)", carga: "alta", minutes: 90 }
+};
+
+export function getTaskEstimatedMinutes(task) {
+  if (!task) return 30;
+  if (task.duracion_est_min != null && Number(task.duracion_est_min) > 0) {
+    return Math.max(5, Number(task.duracion_est_min));
+  }
+  if (task.carga_cognitiva === "baja") return 15;
+  if (task.carga_cognitiva === "alta") return 60;
+  return 30;
+}
+
+export function computeRemainingMinutes(task, subtasks = null) {
+  if (!task || task.estado === "completada" || task.estado === "archivada") return 0;
+  if (Array.isArray(subtasks)) {
+    const activeSubs = subtasks.filter((s) => s.estado !== "archivada");
+    if (activeSubs.length > 0) {
+      const pendingSubs = activeSubs.filter((s) => s.estado !== "completada");
+      if (pendingSubs.length === 0) return 0;
+      return pendingSubs.reduce((acc, s) => acc + getTaskEstimatedMinutes(s), 0);
+    }
+  }
+  const est = getTaskEstimatedMinutes(task);
   const pct = Math.min(100, Math.max(0, Number(task.progreso_pct || 0)));
-  if (task.estado === "completada") return 0;
   return Math.max(5, Math.round(est * (1 - pct / 100)));
 }
 
@@ -227,15 +252,38 @@ export function analyzeTimeAndRisks(tareas, listById, now = new Date()) {
   const remainingTodayWindow = Math.max(0, DAY_END_MIN - minutesNow);
   const usableTodayMin = Math.min(DAILY_CAP_MIN, Math.round(remainingTodayWindow * 0.78));
 
+  const subsByParent = new Map();
+  for (const t of (tareas || [])) {
+    if (t.parent_id && t.estado !== "archivada") {
+      if (!subsByParent.has(t.parent_id)) subsByParent.set(t.parent_id, []);
+      subsByParent.get(t.parent_id).push(t);
+    }
+  }
+
   const pendingRoots = (tareas || []).filter((t) => !t.parent_id && t.estado !== "completada" && t.estado !== "archivada");
-  const todayTasks = pendingRoots.filter((t) => {
+  const isRootToday = (t) => {
     if (t.es_destacada) return true;
     if (t.fecha_recordatorio && t.fecha_recordatorio <= todayStr) return true;
     if (t.fecha_limite && new Date(t.fecha_limite).getTime() <= now.getTime() + 48 * 3600 * 1000) return true;
     return false;
-  });
+  };
+  const todayRootIds = new Set(pendingRoots.filter(isRootToday).map((t) => t.id));
+  const todayTasks = pendingRoots.filter((t) => todayRootIds.has(t.id));
 
-  const plannedTodayMin = todayTasks.reduce((acc, t) => acc + computeRemainingMinutes(t), 0);
+  let plannedTodayMin = todayTasks.reduce(
+    (acc, t) => acc + computeRemainingMinutes(t, subsByParent.get(t.id) || []),
+    0
+  );
+  // Sumar subtareas programadas para hoy cuyo padre no está en la vista de hoy
+  for (const t of pendingRoots) {
+    if (todayRootIds.has(t.id)) continue;
+    const subs = subsByParent.get(t.id) || [];
+    for (const s of subs) {
+      if (s.estado !== "completada" && s.fecha_recordatorio && s.fecha_recordatorio <= todayStr) {
+        plannedTodayMin += computeRemainingMinutes(s);
+      }
+    }
+  }
   const marginTodayMin = usableTodayMin - plannedTodayMin;
 
   // Mapa de carga por próximos 7 días
@@ -249,8 +297,18 @@ export function analyzeTimeAndRisks(tareas, listById, now = new Date()) {
     for (const t of pendingRoots) {
       const recDay = t.fecha_recordatorio;
       const dueDay = t.fecha_limite ? new Date(t.fecha_limite).toISOString().slice(0, 10) : null;
-      if ((i === 0 && (t.es_destacada || (recDay && recDay <= todayStr))) || recDay === dIso || (!recDay && dueDay === dIso)) {
-        load += computeRemainingMinutes(t);
+      const rootInDay = (i === 0 && (t.es_destacada || (recDay && recDay <= todayStr))) || recDay === dIso || (!recDay && dueDay === dIso);
+      const subs = subsByParent.get(t.id) || [];
+      if (rootInDay) {
+        load += computeRemainingMinutes(t, subs);
+      } else {
+        for (const s of subs) {
+          if (s.estado === "completada") continue;
+          const subRec = s.fecha_recordatorio;
+          if ((i === 0 && subRec && subRec <= todayStr) || subRec === dIso) {
+            load += computeRemainingMinutes(s);
+          }
+        }
       }
     }
     dayLoads.push({
@@ -270,7 +328,7 @@ export function analyzeTimeAndRisks(tareas, listById, now = new Date()) {
     if (!t.fecha_limite) continue;
     const dueMs = new Date(t.fecha_limite).getTime();
     const diffHours = (dueMs - now.getTime()) / 3600000;
-    const reqMin = computeRemainingMinutes(t);
+    const reqMin = computeRemainingMinutes(t, subsByParent.get(t.id) || []);
 
     if (diffHours < 0) {
       atRiskIds.add(t.id);
@@ -304,7 +362,7 @@ export function analyzeTimeAndRisks(tareas, listById, now = new Date()) {
       workTier,
       isAtRisk: atRiskIds.has(t.id),
       riskReason: riskReasons.get(t.id) || "",
-      remMin: computeRemainingMinutes(t),
+      remMin: computeRemainingMinutes(t, subsByParent.get(t.id) || []),
       isVital: isVitalCareTask(t),
       isClientOrder: isClientOrderOnRad4r(t)
     });
