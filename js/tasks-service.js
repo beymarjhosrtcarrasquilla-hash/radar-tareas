@@ -183,3 +183,23 @@ export async function moveTaskToList(tareaId, nuevaListaId) {
 export async function archiveTask(id) {
   return updateTask(id, { estado: "archivada" });
 }
+
+export function recalcLocalParentProgress(tareas, parentId) {
+  if (!parentId || !Array.isArray(tareas)) return;
+  const parent = tareas.find((t) => t.id === parentId);
+  if (!parent) return;
+  const subs = tareas.filter((s) => s.parent_id === parentId && s.estado !== "archivada");
+  const total = subs.length;
+  const done = subs.filter((s) => s.estado === "completada").length;
+  const pct = total ? Math.round((done * 100) / total) : 0;
+  parent.progreso_pct = pct;
+  if (parent.auto_completar_padre !== false && total > 0 && done === total) {
+    parent.estado = "completada";
+    parent.completada_at = parent.completada_at || new Date().toISOString();
+  } else if (parent.estado === "completada" && done < total) {
+    parent.estado = "en_progreso";
+    parent.completada_at = null;
+  } else if (parent.estado === "pendiente" && done > 0 && done < total) {
+    parent.estado = "en_progreso";
+  }
+}

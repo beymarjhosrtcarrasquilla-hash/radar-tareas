@@ -1,7 +1,8 @@
 import { OWNER_USER_ID } from "./supabase-client.js";
 import {
   fetchAllData, ensureInitialLists, createList, createTask,
-  updateTask, toggleCompleteTask, moveTaskToList, archiveTask, readOfflineCache
+  updateTask, toggleCompleteTask, moveTaskToList, archiveTask,
+  readOfflineCache, writeOfflineCache, recalcLocalParentProgress
 } from "./tasks-service.js";
 import { describeRecurrence, buildPresetRutinaDiferenciada } from "./recurrence.js";
 import { AREAS_MARCO, ESTADOS_EMOCIONALES, BLOQUES_TIEMPO, matchesDecisionFilter } from "./decision-filter.js";
@@ -20,7 +21,8 @@ const state = {
   collapsedParents: new Set(),
   showDone: false,
   marco: { enabled: false, area: "Todas", estado: "Todos", maxMin: null, carga: "Todas" },
-  editingTask: null
+  editingTask: null,
+  editingSubId: null
 };
 
 const $ = (id) => document.getElementById(id);
@@ -265,12 +267,32 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
 
       ${showSubBox ? `
         <div class="subtasks-box">
-          ${subtasks.map((s) => `
-            <label class="sub-row ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
-              <input type="checkbox" class="circle-chk sm js-sub-toggle" ${s.estado === "completada" ? "checked" : ""}>
-              <span class="sub-title">${esc(s.titulo)}</span>
-            </label>
-          `).join("")}
+          ${subtasks.map((s) => {
+            const isSubEditing = state.editingSubId === s.id;
+            const subPrio = s.prioridad_manual && s.prioridad_manual <= 2 ? `<span class="prio-dot p${s.prioridad_manual}">P${s.prioridad_manual}</span>` : "";
+            return `
+            <div class="sub-row ${s.estado === "completada" ? "done" : ""} ${isSubEditing ? "editing" : ""}" data-subid="${s.id}">
+              <input type="checkbox" class="circle-chk sm js-sub-toggle" ${s.estado === "completada" ? "checked" : ""} aria-label="Completar subtarea ${esc(s.titulo)}">
+              ${isSubEditing ? `
+                <form class="sub-edit-form js-sub-edit-form">
+                  <input type="text" class="sub-edit-input" value="${esc(s.titulo)}" maxlength="200" required aria-label="Editar título de subtarea">
+                  <button type="submit" class="btn-sub-act ok" title="Guardar">✓</button>
+                  <button type="button" class="btn-sub-act js-sub-edit-cancel" title="Cancelar">✕</button>
+                </form>
+              ` : `
+                <span class="sub-title js-sub-edit" title="Tocar para editar">${subPrio}${esc(s.titulo)}</span>
+                <div class="sub-actions">
+                  <button type="button" class="btn-sub-act js-sub-star ${s.es_destacada ? "on" : ""}" title="${s.es_destacada ? "Quitar destacada" : "Destacar subtarea"}" aria-label="Destacar subtarea">${s.es_destacada ? "★" : "☆"}</button>
+                  <button type="button" class="btn-sub-act js-sub-edit" title="Editar subtarea" aria-label="Editar subtarea">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>
+                  </button>
+                  <button type="button" class="btn-sub-act danger js-sub-arch" title="Archivar subtarea" aria-label="Archivar subtarea">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
+                  </button>
+                </div>
+              `}
+            </div>`;
+          }).join("")}
           ${state.addingSubFor.has(task.id) ? `
             <form class="sub-inline-form js-sub-form">
               <input type="text" placeholder="Nueva subtarea..." required maxlength="200" autofocus>
@@ -426,6 +448,25 @@ function renderTasks() {
   bindTaskEvents();
 }
 
+async function syncSubtaskLocalAndRemote(parentId, subId, localUpdater, remoteCall, toastMsg = "") {
+  const sub = state.tareas.find((s) => s.id === subId);
+  if (!sub) return;
+  localUpdater(sub);
+  recalcLocalParentProgress(state.tareas, parentId);
+  writeOfflineCache(state.listas, state.tareas);
+  try {
+    await remoteCall();
+    if (navigator.onLine) {
+      await refreshData();
+    } else {
+      renderApp();
+    }
+    if (toastMsg) toast(toastMsg);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
 function bindTaskEvents() {
   $("btnToggleDone")?.addEventListener("click", () => {
     state.showDone = !state.showDone;
@@ -527,14 +568,96 @@ function bindTaskEvents() {
         const subId = chk.closest(".sub-row").dataset.subid;
         const sub = state.tareas.find((s) => s.id === subId);
         if (!sub) return;
-        try {
-          await toggleCompleteTask(sub);
-          await refreshData();
-          const refreshedParent = state.tareas.find((t) => t.id === id);
-          if (refreshedParent && refreshedParent.estado === "completada") {
-            toast("🎉 Proyecto completado al 100%");
-          }
-        } catch (e) { toast(e.message); }
+        const nextEstado = sub.estado === "completada" ? "pendiente" : "completada";
+        await syncSubtaskLocalAndRemote(
+          id,
+          subId,
+          (s) => { s.estado = nextEstado; s.completada_at = nextEstado === "completada" ? new Date().toISOString() : null; },
+          () => toggleCompleteTask(sub)
+        );
+        const refreshedParent = state.tareas.find((t) => t.id === id);
+        if (refreshedParent && refreshedParent.estado === "completada") {
+          toast("🎉 Proyecto completado al 100%");
+        }
+      });
+    });
+
+    row.querySelectorAll(".js-sub-edit").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const subId = el.closest(".sub-row").dataset.subid;
+        state.editingSubId = subId;
+        renderTasks();
+        const inp = $("taskList").querySelector(`.sub-row[data-subid="${subId}"] .sub-edit-input`);
+        if (inp) {
+          inp.focus();
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+        }
+      });
+    });
+
+    row.querySelectorAll(".js-sub-edit-cancel").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.editingSubId = null;
+        renderTasks();
+      });
+    });
+
+    row.querySelectorAll(".js-sub-edit-form").forEach((form) => {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const subId = form.closest(".sub-row").dataset.subid;
+        const nextTitle = form.querySelector(".sub-edit-input").value.trim();
+        if (!nextTitle) return;
+        state.editingSubId = null;
+        await syncSubtaskLocalAndRemote(
+          id,
+          subId,
+          (s) => { s.titulo = nextTitle; },
+          () => updateTask(subId, { titulo: nextTitle }),
+          "Subtarea actualizada"
+        );
+      });
+      form.querySelector(".sub-edit-input")?.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          state.editingSubId = null;
+          renderTasks();
+        }
+      });
+    });
+
+    row.querySelectorAll(".js-sub-star").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const subId = btn.closest(".sub-row").dataset.subid;
+        const sub = state.tareas.find((s) => s.id === subId);
+        if (!sub) return;
+        const nextStar = !sub.es_destacada;
+        await syncSubtaskLocalAndRemote(
+          id,
+          subId,
+          (s) => { s.es_destacada = nextStar; },
+          () => updateTask(subId, { es_destacada: nextStar })
+        );
+      });
+    });
+
+    row.querySelectorAll(".js-sub-arch").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const subId = btn.closest(".sub-row").dataset.subid;
+        await syncSubtaskLocalAndRemote(
+          id,
+          subId,
+          (s) => { s.estado = "archivada"; },
+          () => archiveTask(subId),
+          "Subtarea archivada"
+        );
+        state.tareas = state.tareas.filter((t) => t.estado !== "archivada");
+        writeOfflineCache(state.listas, state.tareas);
       });
     });
 
@@ -573,31 +696,159 @@ function renderModalSubtasks(task) {
     return;
   }
   sec.style.display = "block";
-  const subs = state.tareas.filter((s) => s.parent_id === task.id);
+  const subs = state.tareas
+    .filter((s) => s.parent_id === task.id && s.estado !== "archivada")
+    .sort((a, b) => (a.orden || 100) - (b.orden || 100));
   const doneSubs = subs.filter((s) => s.estado === "completada").length;
   const pct = subs.length ? Math.round((doneSubs * 100) / subs.length) : 0;
   const progEl = $("modalSubsProg");
   if (progEl) progEl.textContent = subs.length ? `${pct}% (${doneSubs}/${subs.length})` : "0%";
+
   $("modalSubsList").innerHTML = subs.length
-    ? subs.map((s) => `
-        <label class="modal-sub-item ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
-          <input type="checkbox" class="circle-chk sm js-modal-sub-chk" ${s.estado === "completada" ? "checked" : ""}>
-          <span>${esc(s.titulo)}</span>
-        </label>
+    ? subs.map((s, idx) => `
+        <div class="modal-sub-item ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
+          <input type="checkbox" class="circle-chk sm js-modal-sub-chk" ${s.estado === "completada" ? "checked" : ""} aria-label="Completar ${esc(s.titulo)}">
+          <input type="text" class="modal-sub-title-input js-modal-sub-title" value="${esc(s.titulo)}" maxlength="200" aria-label="Título de subtarea">
+          <div class="modal-sub-actions">
+            <button type="button" class="btn-sub-prio js-modal-sub-prio p${s.prioridad_manual || 3}" title="Cambiar prioridad">P${s.prioridad_manual || 3}</button>
+            <button type="button" class="btn-sub-act js-modal-sub-star ${s.es_destacada ? "on" : ""}" title="${s.es_destacada ? "Quitar destacada" : "Destacar"}" aria-label="Destacar">${s.es_destacada ? "★" : "☆"}</button>
+            <button type="button" class="btn-sub-act js-modal-sub-up" ${idx === 0 ? "disabled" : ""} title="Subir" aria-label="Subir subtarea">↑</button>
+            <button type="button" class="btn-sub-act js-modal-sub-down" ${idx === subs.length - 1 ? "disabled" : ""} title="Bajar" aria-label="Bajar subtarea">↓</button>
+            <button type="button" class="btn-sub-act danger js-modal-sub-arch" title="Archivar subtarea" aria-label="Archivar subtarea">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>
+            </button>
+          </div>
+        </div>
       `).join("")
     : `<div style="font-size:12px;color:var(--txt-dim)">Sin subtareas aún.</div>`;
+
+  const refreshModal = () => {
+    const refreshed = state.tareas.find((t) => t.id === task.id);
+    if (refreshed) {
+      state.editingTask = refreshed;
+      renderModalSubtasks(refreshed);
+    }
+  };
 
   $("modalSubsList").querySelectorAll(".js-modal-sub-chk").forEach((chk) => {
     chk.addEventListener("change", async () => {
       const subId = chk.closest(".modal-sub-item").dataset.subid;
       const sub = state.tareas.find((s) => s.id === subId);
       if (!sub) return;
-      try {
-        await toggleCompleteTask(sub);
-        await refreshData();
-        const refreshed = state.tareas.find((t) => t.id === task.id);
-        if (refreshed) renderModalSubtasks(refreshed);
-      } catch (err) { toast(err.message); }
+      const nextEstado = sub.estado === "completada" ? "pendiente" : "completada";
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.estado = nextEstado; s.completada_at = nextEstado === "completada" ? new Date().toISOString() : null; },
+        () => toggleCompleteTask(sub)
+      );
+      refreshModal();
+    });
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-title").forEach((inp) => {
+    const commitTitle = async () => {
+      const subId = inp.closest(".modal-sub-item").dataset.subid;
+      const sub = state.tareas.find((s) => s.id === subId);
+      const nextTitle = inp.value.trim();
+      if (!sub || !nextTitle || nextTitle === sub.titulo) {
+        if (sub && !nextTitle) inp.value = sub.titulo;
+        return;
+      }
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.titulo = nextTitle; },
+        () => updateTask(subId, { titulo: nextTitle }),
+        "Subtarea guardada"
+      );
+      refreshModal();
+    };
+    inp.addEventListener("blur", commitTitle);
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        inp.blur();
+      }
+    });
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-prio").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const subId = btn.closest(".modal-sub-item").dataset.subid;
+      const sub = state.tareas.find((s) => s.id === subId);
+      if (!sub) return;
+      const nextPrio = ((Number(sub.prioridad_manual || 3)) % 4) + 1;
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.prioridad_manual = nextPrio; },
+        () => updateTask(subId, { prioridad_manual: nextPrio })
+      );
+      refreshModal();
+    });
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-star").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const subId = btn.closest(".modal-sub-item").dataset.subid;
+      const sub = state.tareas.find((s) => s.id === subId);
+      if (!sub) return;
+      const nextStar = !sub.es_destacada;
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.es_destacada = nextStar; },
+        () => updateTask(subId, { es_destacada: nextStar })
+      );
+      refreshModal();
+    });
+  });
+
+  const swapSubOrder = async (subId, delta) => {
+    const idx = subs.findIndex((s) => s.id === subId);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= subs.length) return;
+    const a = subs[idx];
+    const b = subs[targetIdx];
+    const ordA = Number(a.orden || (idx + 1) * 100);
+    const ordB = Number(b.orden || (targetIdx + 1) * 100);
+    const newOrdA = ordA === ordB ? (targetIdx + 1) * 100 : ordB;
+    const newOrdB = ordA === ordB ? (idx + 1) * 100 : ordA;
+    a.orden = newOrdA;
+    b.orden = newOrdB;
+    writeOfflineCache(state.listas, state.tareas);
+    try {
+      await Promise.all([
+        updateTask(a.id, { orden: newOrdA }),
+        updateTask(b.id, { orden: newOrdB })
+      ]);
+      if (navigator.onLine) await refreshData();
+      else renderApp();
+      refreshModal();
+    } catch (err) { toast(err.message); }
+  };
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-up").forEach((btn) => {
+    btn.addEventListener("click", () => swapSubOrder(btn.closest(".modal-sub-item").dataset.subid, -1));
+  });
+  $("modalSubsList").querySelectorAll(".js-modal-sub-down").forEach((btn) => {
+    btn.addEventListener("click", () => swapSubOrder(btn.closest(".modal-sub-item").dataset.subid, 1));
+  });
+
+  $("modalSubsList").querySelectorAll(".js-modal-sub-arch").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const subId = btn.closest(".modal-sub-item").dataset.subid;
+      await syncSubtaskLocalAndRemote(
+        task.id,
+        subId,
+        (s) => { s.estado = "archivada"; },
+        () => archiveTask(subId),
+        "Subtarea archivada"
+      );
+      state.tareas = state.tareas.filter((t) => t.estado !== "archivada");
+      writeOfflineCache(state.listas, state.tareas);
+      refreshModal();
     });
   });
 }
@@ -758,6 +1009,13 @@ async function init() {
   $("fRecTipo").addEventListener("change", syncCustomDaysVisibility);
   $("fDaysRow").querySelectorAll(".day-chip").forEach((btn) => {
     btn.addEventListener("click", () => btn.classList.toggle("on"));
+  });
+
+  $("modalSubInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      $("btnModalAddSub").click();
+    }
   });
 
   $("btnModalAddSub").addEventListener("click", async () => {
