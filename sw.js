@@ -1,4 +1,4 @@
-const CACHE_NAME = "radar-tareas-v5-0";
+const CACHE_NAME = "radar-tareas-v6-0";
 const SHELL = [
   "./",
   "index.html",
@@ -9,6 +9,7 @@ const SHELL = [
   "js/supabase-client.js",
   "js/recurrence.js",
   "js/decision-filter.js",
+  "js/prediction-engine.js",
   "js/tasks-service.js",
   "js/notifications.js",
   "js/ui.js"

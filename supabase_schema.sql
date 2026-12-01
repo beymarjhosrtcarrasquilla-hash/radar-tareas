@@ -64,7 +64,10 @@ CREATE TABLE IF NOT EXISTS public.tareas (
     carga_cognitiva       TEXT NOT NULL DEFAULT 'media'
                           CHECK (carga_cognitiva IN ('baja', 'media', 'alta')),
     estados_compatibles   TEXT[] NOT NULL DEFAULT ARRAY['Estable'],
-    duracion_est_min      INTEGER CHECK (duracion_est_min IS NULL OR duracion_est_min > 0),
+    duracion_est_min      INTEGER DEFAULT 30 CHECK (duracion_est_min IS NULL OR duracion_est_min > 0),
+    tipo_bloque           TEXT DEFAULT 'tarea',
+    es_cuidado_vital      BOOLEAN NOT NULL DEFAULT false,
+    franja_sugerida       TEXT,
 
     -- Trazabilidad
     origen                TEXT NOT NULL DEFAULT 'pwa'

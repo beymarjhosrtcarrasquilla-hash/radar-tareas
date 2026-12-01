@@ -5,6 +5,10 @@ import {
 } from "./tasks-service.js";
 import { describeRecurrence, buildPresetRutinaDiferenciada } from "./recurrence.js";
 import { AREAS_MARCO, ESTADOS_EMOCIONALES, BLOQUES_TIEMPO, matchesDecisionFilter } from "./decision-filter.js";
+import {
+  BLOCK_DEFINITIONS, analyzeTimeAndRisks, sortTasksInBlock,
+  buildSuggestion, computeRemainingMinutes
+} from "./prediction-engine.js";
 import { initNotifications, scheduleTodayReminders } from "./notifications.js";
 
 const state = {
@@ -192,7 +196,15 @@ function renderTabs() {
   });
 }
 
-function renderTaskRow(task, subtasks, listById) {
+function formatMinutes(min) {
+  const m = Math.max(0, Math.round(Number(min || 0)));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem ? `${h}h ${rem}m` : `${h}h`;
+}
+
+function renderTaskRow(task, subtasks, listById, analysis = null) {
   const isDone = task.estado === "completada";
   const hasSubs = subtasks.length > 0;
   const doneSubs = subtasks.filter((s) => s.estado === "completada").length;
@@ -204,16 +216,21 @@ function renderTaskRow(task, subtasks, listById) {
   const remText = formatReminderPill(task.fecha_recordatorio, task.hora_recordatorio);
   const areaLbl = task.area_marco && task.area_marco !== "General" ? task.area_marco : "";
   const prioLbl = task.prioridad_manual && task.prioridad_manual <= 2 ? `P${task.prioridad_manual}` : "";
+  const isAtRisk = !isDone && Boolean(analysis?.atRiskIds?.has(task.id));
+  const riskReason = isAtRisk ? (analysis.riskReasons.get(task.id) || "Poco margen") : "";
+  const remMin = !isDone ? computeRemainingMinutes(task) : 0;
 
   return `
-    <div class="task-row ${isDone ? "done" : ""}" data-id="${task.id}">
+    <div class="task-row ${isDone ? "done" : ""} ${isAtRisk ? "is-at-risk" : ""}" data-id="${task.id}">
       <div class="task-main-line">
         <input type="checkbox" class="circle-chk js-toggle" ${isDone ? "checked" : ""} aria-label="Completar ${esc(task.titulo)}">
         <div class="task-body js-edit">
           <div class="task-title">${prioLbl ? `<span class="prio-dot p${task.prioridad_manual}">${prioLbl}</span>` : ""}${esc(task.titulo)}</div>
           ${task.notas ? `<div class="task-notes">${esc(task.notas)}</div>` : ""}
-          ${(remText || recDesc || task.fecha_limite || areaLbl || (state.activeTab === "hoy" && listObj)) ? `
+          ${(isAtRisk || remText || recDesc || task.fecha_limite || areaLbl || (!isDone && remMin) || (state.activeTab === "hoy" && listObj)) ? `
             <div class="task-pills">
+              ${isAtRisk ? `<span class="pill-chip due-over">⚠ ${esc(riskReason)}</span>` : ""}
+              ${!isDone && remMin ? `<span class="pill-chip dur-tag">⏱ ${esc(formatMinutes(remMin))}</span>` : ""}
               ${remText ? `<span class="pill-chip time">${esc(remText)}</span>` : ""}
               ${recDesc ? `<span class="pill-chip">🔁 ${esc(recDesc)}</span>` : ""}
               ${deadlinePill(task.fecha_limite)}
@@ -266,6 +283,78 @@ function renderTaskRow(task, subtasks, listById) {
   `;
 }
 
+function renderCapacityAndSuggestion(analysis, suggestion) {
+  const capEl = $("capacityPill");
+  const sugEl = $("suggestionBanner");
+  if (!capEl || !sugEl) return;
+
+  if (state.activeTab !== "hoy") {
+    capEl.style.display = "none";
+    sugEl.style.display = "none";
+    sugEl.innerHTML = "";
+    return;
+  }
+
+  const margin = analysis.marginTodayMin;
+  const loadTxt = formatMinutes(analysis.plannedTodayMin);
+  if (margin < 0) {
+    capEl.className = "capacity-pill over";
+    capEl.textContent = `Hoy ${loadTxt} · Exceso ${formatMinutes(Math.abs(margin))}`;
+  } else if (margin <= 60) {
+    capEl.className = "capacity-pill warn";
+    capEl.textContent = `Hoy ${loadTxt} · Margen ${formatMinutes(margin)}`;
+  } else {
+    capEl.className = "capacity-pill";
+    capEl.textContent = `Hoy ${loadTxt} · Libre ${formatMinutes(margin)}`;
+  }
+  capEl.style.display = "inline-flex";
+
+  sugEl.className = `suggestion-banner level-${suggestion.level || "normal"}`;
+  const t = suggestion.task;
+  const actionBtns = t ? `
+    <div class="sug-actions">
+      <button type="button" class="btn-sug js-sug-go" data-id="${t.id}">▶ Ir</button>
+      <button type="button" class="btn-sug js-sug-done" data-id="${t.id}">✓ Marcar</button>
+    </div>
+  ` : "";
+
+  sugEl.innerHTML = `
+    <div class="sug-main">
+      <div class="sug-badge">${esc(suggestion.badge)}</div>
+      <div class="sug-title">${esc(suggestion.title)}</div>
+      <div class="sug-detail">${esc(suggestion.detail)}</div>
+    </div>
+    ${actionBtns}
+  `;
+  sugEl.style.display = "flex";
+
+  sugEl.querySelector(".js-sug-go")?.addEventListener("click", () => {
+    const tid = t.id;
+    state.collapsedParents.delete(tid);
+    renderTasks();
+    const row = $("taskList").querySelector(`.task-row[data-id="${tid}"]`);
+    if (row) {
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.classList.add("sug-pulse");
+      setTimeout(() => row.classList.remove("sug-pulse"), 1800);
+    }
+  });
+
+  sugEl.querySelector(".js-sug-done")?.addEventListener("click", async () => {
+    try {
+      const res = await toggleCompleteTask(t);
+      if (res?.recurrente) {
+        toast(`Reprogramada para ${res.proxima_fecha}${res.proxima_hora ? ` ${String(res.proxima_hora).slice(0, 5)}` : ""}`);
+      } else {
+        toast("Completada");
+      }
+      await refreshData();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+}
+
 function renderTasks() {
   const listById = new Map(state.listas.map((l) => [l.id, l]));
   const subsByParent = new Map();
@@ -275,6 +364,10 @@ function renderTasks() {
       subsByParent.get(t.parent_id).push(t);
     }
   }
+
+  const analysis = analyzeTimeAndRisks(state.tareas, listById);
+  const suggestion = buildSuggestion(state.tareas, listById, analysis);
+  renderCapacityAndSuggestion(analysis, suggestion);
 
   let roots = state.tareas.filter((t) => !t.parent_id);
   if (state.activeTab === "hoy") {
@@ -296,8 +389,26 @@ function renderTasks() {
   let html = "";
   if (!pending.length) {
     html += `<div class="empty-state">No hay tareas pendientes aquí. Escribe arriba para crear una.</div>`;
+  } else if (state.activeTab === "hoy") {
+    for (const block of BLOCK_DEFINITIONS) {
+      const inBlock = sortTasksInBlock(
+        pending.filter((t) => analysis.enriched.get(t.id)?.blockId === block.id),
+        block.id,
+        analysis,
+        listById
+      );
+      if (!inBlock.length) continue; // Oculta automáticamente bloques vacíos
+      const blockMin = inBlock.reduce((acc, t) => acc + computeRemainingMinutes(t), 0);
+      html += `
+        <div class="block-group-head" data-block="${block.id}">
+          <span class="block-group-title">${esc(block.label)}</span>
+          <span class="block-group-meta">${inBlock.length} · ${esc(formatMinutes(blockMin))}</span>
+        </div>
+      `;
+      html += inBlock.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById, analysis)).join("");
+    }
   } else {
-    html += pending.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById)).join("");
+    html += pending.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById, analysis)).join("");
   }
 
   if (completed.length) {
@@ -307,7 +418,7 @@ function renderTasks() {
       </button>
     `;
     if (state.showDone) {
-      html += completed.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById)).join("");
+      html += completed.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById, analysis)).join("");
     }
   }
 

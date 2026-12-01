@@ -113,28 +113,30 @@ export async function createList(userId, { nombre, color = "#3B82F6", icono = "f
 }
 
 export async function createTask(userId, payload) {
+  const row = {
+    user_id: userId,
+    lista_id: payload.lista_id,
+    parent_id: payload.parent_id || null,
+    titulo: payload.titulo.trim(),
+    notas: payload.notas || "",
+    es_destacada: Boolean(payload.es_destacada),
+    prioridad_manual: Number(payload.prioridad_manual || 3),
+    orden: Number(payload.orden || 100),
+    fecha_recordatorio: payload.fecha_recordatorio || null,
+    hora_recordatorio: payload.hora_recordatorio || null,
+    fecha_limite: payload.fecha_limite || null,
+    recurrencia: payload.recurrencia || null,
+    auto_completar_padre: payload.auto_completar_padre !== false,
+    area_marco: payload.area_marco || "General",
+    carga_cognitiva: payload.carga_cognitiva || "media",
+    estados_compatibles: payload.estados_compatibles || ["Estable"],
+    duracion_est_min: payload.duracion_est_min ? Number(payload.duracion_est_min) : 30,
+    origen: "pwa"
+  };
+
   const { data, error } = await supabase
     .from("tareas")
-    .insert({
-      user_id: userId,
-      lista_id: payload.lista_id,
-      parent_id: payload.parent_id || null,
-      titulo: payload.titulo.trim(),
-      notas: payload.notas || "",
-      es_destacada: Boolean(payload.es_destacada),
-      prioridad_manual: Number(payload.prioridad_manual || 3),
-      orden: Number(payload.orden || 100),
-      fecha_recordatorio: payload.fecha_recordatorio || null,
-      hora_recordatorio: payload.hora_recordatorio || null,
-      fecha_limite: payload.fecha_limite || null,
-      recurrencia: payload.recurrencia || null,
-      auto_completar_padre: payload.auto_completar_padre !== false,
-      area_marco: payload.area_marco || "General",
-      carga_cognitiva: payload.carga_cognitiva || "media",
-      estados_compatibles: payload.estados_compatibles || ["Estable"],
-      duracion_est_min: payload.duracion_est_min ? Number(payload.duracion_est_min) : 30,
-      origen: "pwa"
-    })
+    .insert(row)
     .select()
     .single();
   if (error) throw error;
