@@ -61,6 +61,75 @@ export function computeNextOccurrence(rec, fromDateStr) {
   return null;
 }
 
+export function getLocalTodayISO(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function isRecurringTask(task) {
+  return Boolean(task && task.recurrencia && typeof task.recurrencia === "object" && task.recurrencia.tipo);
+}
+
+export function isTaskScheduledForFutureCycle(task, todayStr = getLocalTodayISO()) {
+  if (!isRecurringTask(task)) return false;
+  return Boolean(task.fecha_recordatorio && task.fecha_recordatorio > todayStr);
+}
+
+function formatTime12Short(hhmm) {
+  if (!hhmm) return "";
+  const [hStr, mStr] = String(hhmm).slice(0, 5).split(":");
+  const h = Number(hStr);
+  if (Number.isNaN(h)) return String(hhmm).slice(0, 5);
+  const suffix = h >= 12 ? "p. m." : "a. m.";
+  const h12 = h % 12 || 12;
+  return `${h12}:${mStr} ${suffix}`;
+}
+
+function formatFutureDateLabel(dateStr, todayStr) {
+  if (!dateStr) return "";
+  const today = new Date(`${todayStr}T12:00:00`);
+  const target = new Date(`${dateStr}T12:00:00`);
+  const diffDays = Math.round((target.getTime() - today.getTime()) / 86400000);
+  if (diffDays === 1) return "mañana";
+  if (diffDays === 0) return "hoy";
+  return target.toLocaleDateString("es-CO", { weekday: "short", day: "numeric", month: "short" });
+}
+
+export function formatResetHint(task, parentTask = null, todayStr = getLocalTodayISO()) {
+  if (!task) return "";
+  const rec = task.recurrencia;
+  if (rec && typeof rec === "object" && rec.tipo) {
+    const nextDate = task.fecha_recordatorio && task.fecha_recordatorio > todayStr
+      ? task.fecha_recordatorio
+      : (computeNextOccurrence(rec, todayStr)?.fecha || "");
+    const nextTime = task.hora_recordatorio || rec.hora || "";
+    const dateLbl = formatFutureDateLabel(nextDate, todayStr);
+    const timeLbl = nextTime ? ` · ${formatTime12Short(nextTime)}` : "";
+    if (rec.tipo === "cada_n_dias") {
+      return `Se restablece ${dateLbl || `en ${rec.intervalo || 2} días`}${timeLbl} (cada ${rec.intervalo || 2} días)`;
+    }
+    if (rec.tipo === "mensual") {
+      return `Se restablece ${dateLbl || `día ${rec.dia_mes || 1}`}${timeLbl} (mensual)`;
+    }
+    if (rec.tipo === "semanal_horarios") {
+      return `Se restablece ${dateLbl || "en su próximo día"}${timeLbl} (rutina)`;
+    }
+    return `Se restablece ${dateLbl || "mañana"}${timeLbl} (diaria)`;
+  }
+
+  if (parentTask && isRecurringTask(parentTask)) {
+    const pDate = parentTask.fecha_recordatorio && parentTask.fecha_recordatorio > todayStr
+      ? formatFutureDateLabel(parentTask.fecha_recordatorio, todayStr)
+      : "al siguiente ciclo";
+    const pTime = parentTask.hora_recordatorio ? ` · ${formatTime12Short(parentTask.hora_recordatorio)}` : "";
+    return `Se restablece con "${parentTask.titulo}" (${pDate}${pTime})`;
+  }
+
+  return "Sin ciclo · Se restablece solo al desmarcar o reprogramar";
+}
+
 export function buildPresetRutinaDiferenciada(marVie = "06:20", sabLun = "08:10") {
   return {
     tipo: "semanal_horarios",

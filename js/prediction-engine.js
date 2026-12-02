@@ -1,5 +1,7 @@
+import { isTaskScheduledForFutureCycle } from "./recurrence.js";
+
 /**
- * Motor de Prioridades Reales, Predicción de Tiempo y Sugerencia Activa (v6.0).
+ * Motor de Prioridades Reales, Predicción de Tiempo y Sugerencia Activa (v6.5).
  * Jerarquía oficial CEO:
  *   1. Rutina de Inicio & Cuidado Vital
  *   2. Estudio en la Mañana (Clases + Flashcards)
@@ -260,7 +262,12 @@ export function analyzeTimeAndRisks(tareas, listById, now = new Date()) {
     }
   }
 
-  const pendingRoots = (tareas || []).filter((t) => !t.parent_id && t.estado !== "completada" && t.estado !== "archivada");
+  const pendingRoots = (tareas || []).filter((t) =>
+    !t.parent_id &&
+    t.estado !== "completada" &&
+    t.estado !== "archivada" &&
+    !isTaskScheduledForFutureCycle(t, todayStr)
+  );
   const isRootToday = (t) => {
     if (t.es_destacada) return true;
     if (t.fecha_recordatorio && t.fecha_recordatorio <= todayStr) return true;
@@ -410,8 +417,13 @@ export function sortTasksInBlock(tasks, blockId, analysis, listById) {
 }
 
 export function buildSuggestion(tareas, listById, analysis, now = new Date()) {
-  const { minutesNow, dow } = getLocalParts(now);
-  const pendingRoots = (tareas || []).filter((t) => !t.parent_id && t.estado !== "completada" && t.estado !== "archivada");
+  const { iso: todayStr, minutesNow, dow } = getLocalParts(now);
+  const pendingRoots = (tareas || []).filter((t) =>
+    !t.parent_id &&
+    t.estado !== "completada" &&
+    t.estado !== "archivada" &&
+    !isTaskScheduledForFutureCycle(t, todayStr)
+  );
   const isWeekday = dow >= 1 && dow <= 5;
 
   // 1. Alerta temprana en rojo: tareas en riesgo o vencidas

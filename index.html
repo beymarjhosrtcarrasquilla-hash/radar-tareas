@@ -268,6 +268,19 @@
     </div>
   </div>
 
+  <div id="decisionModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="decModalTitle">
+    <div class="modal-card decision-modal-card">
+      <div class="modal-head">
+        <span id="decModalTitle" class="modal-title">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>
+          <span>Marco de Decisión · Ejecución</span>
+        </span>
+        <button id="btnCloseDecisionModal" type="button" class="btn-close" aria-label="Cerrar Marco">✕</button>
+      </div>
+      <div id="decisionModalBody" class="modal-body decision-body"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="js/ui.js"></script>
 </body>

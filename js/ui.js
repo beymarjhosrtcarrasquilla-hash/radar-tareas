@@ -2,10 +2,17 @@ import { OWNER_USER_ID } from "./supabase-client.js";
 import {
   fetchAllData, ensureInitialLists, createList, createTask,
   updateTask, toggleCompleteTask, moveTaskToList, archiveTask, restoreTask,
-  readOfflineCache, writeOfflineCache, recalcLocalParentProgress
+  readOfflineCache, writeOfflineCache, recalcLocalParentProgress,
+  readCycleDoneMap, clearCycleDoneLocal
 } from "./tasks-service.js";
-import { describeRecurrence, buildPresetRutinaDiferenciada } from "./recurrence.js";
-import { AREAS_MARCO, ESTADOS_EMOCIONALES, BLOQUES_TIEMPO, matchesDecisionFilter } from "./decision-filter.js";
+import {
+  describeRecurrence, buildPresetRutinaDiferenciada,
+  getLocalTodayISO, isTaskScheduledForFutureCycle, formatResetHint
+} from "./recurrence.js";
+import {
+  AREAS_MARCO, ESTADOS_EMOCIONALES, BLOQUES_TIEMPO, PRESUPUESTOS_CALI,
+  matchesDecisionFilter, evaluateTaskDecision
+} from "./decision-filter.js";
 import {
   BLOCK_DEFINITIONS, COMPLEXITY_PRESETS, analyzeTimeAndRisks, sortTasksInBlock,
   buildSuggestion, computeRemainingMinutes
@@ -21,6 +28,7 @@ const state = {
   collapsedParents: new Set(),
   showDone: false,
   marco: { enabled: false, area: "Todas", estado: "Todos", maxMin: null, carga: "Todas" },
+  decision: { taskId: null, presupuesto: "0", timerSec: 0, timerTotalSec: 0, timerRunning: false, timerId: null },
   editingTask: null
 };
 
@@ -51,9 +59,7 @@ function toast(msg) {
 }
 
 function todayISO() {
-  const d = new Date();
-  const off = d.getTimezoneOffset() * 60000;
-  return new Date(d.getTime() - off).toISOString().slice(0, 10);
+  return getLocalTodayISO();
 }
 
 function formatReminderPill(fecha, hora) {
@@ -89,10 +95,11 @@ function deadlinePill(fechaLimite) {
   return `<span class="pill-chip">Límite: ${esc(label)}</span>`;
 }
 
-function isHoyOrDestacada(t) {
+function isHoyOrDestacada(t, includeFutureCycle = false) {
   if (t.parent_id) return false;
-  if (t.es_destacada) return true;
   const hoy = todayISO();
+  if (!includeFutureCycle && isTaskScheduledForFutureCycle(t, hoy)) return false;
+  if (t.es_destacada) return true;
   if (t.fecha_recordatorio && t.fecha_recordatorio <= hoy) return true;
   if (t.fecha_limite) {
     const limitPlus2 = new Date(Date.now() + 48 * 3600 * 1000);
@@ -160,10 +167,12 @@ async function refreshData() {
 }
 
 function renderTabs() {
-  const hoyCount = state.tareas.filter((t) => !t.parent_id && t.estado !== "completada" && isHoyOrDestacada(t)).length;
+  const hoy = todayISO();
+  const isActivePending = (t) => !t.parent_id && t.estado !== "completada" && !isTaskScheduledForFutureCycle(t, hoy);
+  const hoyCount = state.tareas.filter((t) => isActivePending(t) && isHoyOrDestacada(t)).length;
   const listCounts = new Map();
   for (const t of state.tareas) {
-    if (!t.parent_id && t.estado !== "completada") {
+    if (isActivePending(t)) {
       listCounts.set(t.lista_id, (listCounts.get(t.lista_id) || 0) + 1);
     }
   }
@@ -220,13 +229,17 @@ function formatMinutes(min) {
   return rem ? `${h}h ${rem}m` : `${h}h`;
 }
 
-function renderTaskRow(task, subtasks, listById, analysis = null) {
-  const isDone = task.estado === "completada";
+function renderTaskRow(task, subtasks, listById, analysis = null, opts = {}) {
+  const hoy = todayISO();
+  const isFutureCycle = isTaskScheduledForFutureCycle(task, hoy);
+  const isDone = opts.forceDone ?? (task.estado === "completada" || isFutureCycle);
+  const parentTask = opts.parentTask || null;
+  const activeSubs = subtasks.filter((s) => s.estado !== "completada" && !isTaskScheduledForFutureCycle(s, hoy));
   const hasSubs = subtasks.length > 0;
-  const doneSubs = subtasks.filter((s) => s.estado === "completada").length;
+  const doneSubs = subtasks.length - activeSubs.length;
   const pct = hasSubs ? Number(task.progreso_pct ?? Math.round((doneSubs * 100) / subtasks.length)) : (isDone ? 100 : 0);
   const isCollapsed = state.collapsedParents.has(task.id);
-  const showSubBox = hasSubs && !isCollapsed;
+  const showSubBox = !isDone && activeSubs.length > 0 && !isCollapsed;
   const listObj = listById.get(task.lista_id);
   const recDesc = describeRecurrence(task.recurrencia);
   const remText = formatReminderPill(task.fecha_recordatorio, task.hora_recordatorio);
@@ -235,21 +248,24 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
   const isAtRisk = !isDone && Boolean(analysis?.atRiskIds?.has(task.id));
   const riskReason = isAtRisk ? (analysis.riskReasons.get(task.id) || "Poco margen") : "";
   const remMin = !isDone ? computeRemainingMinutes(task, subtasks) : 0;
+  const resetHint = isDone ? formatResetHint(task, parentTask, hoy) : "";
 
   return `
-    <div class="task-row ${isDone ? "done" : ""} ${isAtRisk ? "is-at-risk" : ""}" data-id="${task.id}">
+    <div class="task-row ${isDone ? "done" : ""} ${isAtRisk ? "is-at-risk" : ""} ${parentTask ? "done-sub-item" : ""}" data-id="${task.id}" ${parentTask ? `data-parent-id="${parentTask.id}"` : ""}>
       <div class="task-main-line">
-        <input type="checkbox" class="circle-chk js-toggle" ${isDone ? "checked" : ""} aria-label="Completar ${esc(task.titulo)}">
+        <input type="checkbox" class="circle-chk js-toggle" ${isDone ? "checked" : ""} aria-label="${isDone ? "Restaurar" : "Completar"} ${esc(task.titulo)}">
         <div class="task-body js-edit">
           <div class="task-title">${prioLbl ? `<span class="prio-dot p${task.prioridad_manual}">${prioLbl}</span>` : ""}${esc(task.titulo)}</div>
           ${task.notas ? `<div class="task-notes">${esc(task.notas)}</div>` : ""}
-          ${(isAtRisk || remText || recDesc || task.fecha_limite || areaLbl || (!isDone && remMin) || (state.activeTab === "hoy" && listObj)) ? `
+          ${(isAtRisk || resetHint || parentTask || remText || recDesc || task.fecha_limite || areaLbl || (!isDone && remMin) || (state.activeTab === "hoy" && listObj)) ? `
             <div class="task-pills">
               ${isAtRisk ? `<span class="pill-chip due-over">${ICONS.warn}<span>${esc(riskReason)}</span></span>` : ""}
+              ${parentTask ? `<span class="pill-chip area-tag">Subtarea de: ${esc(parentTask.titulo)}</span>` : ""}
+              ${resetHint ? `<span class="pill-chip reset-hint">${ICONS.repeat}<span>${esc(resetHint)}</span></span>` : ""}
               ${!isDone && remMin ? `<span class="pill-chip dur-tag">${ICONS.clock}<span>${esc(formatMinutes(remMin))}</span></span>` : ""}
-              ${remText ? `<span class="pill-chip time">${esc(remText)}</span>` : ""}
-              ${recDesc ? `<span class="pill-chip">${ICONS.repeat}<span>${esc(recDesc)}</span></span>` : ""}
-              ${deadlinePill(task.fecha_limite)}
+              ${remText && !isDone ? `<span class="pill-chip time">${esc(remText)}</span>` : ""}
+              ${recDesc && !isDone ? `<span class="pill-chip">${ICONS.repeat}<span>${esc(recDesc)}</span></span>` : ""}
+              ${!isDone ? deadlinePill(task.fecha_limite) : ""}
               ${areaLbl ? `<span class="pill-chip area-tag">${esc(areaLbl)}</span>` : ""}
               ${state.activeTab === "hoy" && listObj ? `
                 <span class="pill-chip list-tag">
@@ -259,7 +275,7 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
               ` : ""}
             </div>
           ` : ""}
-          ${hasSubs ? `
+          ${hasSubs && !isDone ? `
             <div class="sub-progress">
               <button type="button" class="btn-sub-collapse js-sub-collapse" title="${isCollapsed ? "Expandir subtareas" : "Colapsar subtareas"}">${isCollapsed ? "▸" : "▾"}</button>
               <div class="sub-track"><div class="sub-fill" style="width:${pct}%"></div></div>
@@ -268,7 +284,7 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
           ` : ""}
         </div>
         <div class="task-right">
-          ${!isDone ? `<a class="btn-exec-map js-exec-map" href="https://beymarjhosrtcarrasquilla-hash.github.io/radar-centro-mando/?exec_area=${encodeURIComponent(task.area_marco || "General")}&exec_title=${encodeURIComponent(task.titulo)}&exec_task=${encodeURIComponent(task.id)}" target="_blank" rel="noopener noreferrer" title="Trazar ruta y ejecutar en Centro de Mando">${ICONS.play}<span>Ejecutar</span></a>` : ""}
+          ${!isDone ? `<button type="button" class="btn-exec-map js-exec-map" data-id="${task.id}" title="Evaluar en Marco de Decisión y Ejecutar">${ICONS.play}<span>Ejecutar</span></button>` : ""}
           <button type="button" class="star-btn ${task.es_destacada ? "on" : ""} js-star" title="${task.es_destacada ? "Quitar de Destacadas" : "Destacar"}">
             ${task.es_destacada ? "★" : "☆"}
           </button>
@@ -280,12 +296,12 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
 
       ${showSubBox ? `
         <div class="subtasks-box">
-          ${subtasks.map((s) => {
+          ${activeSubs.map((s) => {
             const subPrio = s.prioridad_manual && s.prioridad_manual <= 2 ? `<span class="prio-dot p${s.prioridad_manual}">P${s.prioridad_manual}</span>` : "";
             const subRem = formatReminderPill(s.fecha_recordatorio, s.hora_recordatorio);
             return `
-            <div class="sub-row ${s.estado === "completada" ? "done" : ""}" data-subid="${s.id}">
-              <input type="checkbox" class="circle-chk sm js-sub-toggle" ${s.estado === "completada" ? "checked" : ""} aria-label="Completar subtarea ${esc(s.titulo)}">
+            <div class="sub-row" data-subid="${s.id}">
+              <input type="checkbox" class="circle-chk sm js-sub-toggle" aria-label="Completar subtarea ${esc(s.titulo)}">
               <span class="sub-title">${subPrio}${esc(s.titulo)}${subRem ? ` <span class="sub-rem-tag">${esc(subRem)}</span>` : ""}</span>
             </div>`;
           }).join("")}
@@ -457,9 +473,10 @@ function renderTasks() {
   const suggestion = buildSuggestion(state.tareas, listById, analysis);
   renderCapacityAndSuggestion(analysis, suggestion);
 
+  const hoy = todayISO();
   let roots = state.tareas.filter((t) => !t.parent_id);
   if (state.activeTab === "hoy") {
-    roots = roots.filter(isHoyOrDestacada).sort(sortHoy);
+    roots = roots.filter((t) => isHoyOrDestacada(t, true)).sort(sortHoy);
     $("activeListTitle").textContent = "★ Destacadas";
   } else {
     const activeList = listById.get(state.activeTab);
@@ -469,8 +486,18 @@ function renderTasks() {
 
   roots = roots.filter((t) => matchesDecisionFilter(t, state.marco));
 
-  const pending = roots.filter((t) => t.estado !== "completada");
-  const completed = roots.filter((t) => t.estado === "completada");
+  const isDoneItem = (t) => t.estado === "completada" || isTaskScheduledForFutureCycle(t, hoy);
+  const pending = roots.filter((t) => !isDoneItem(t));
+  const completedRoots = roots.filter(isDoneItem);
+  const rootById = new Map(roots.map((r) => [r.id, r]));
+  const completedSubs = [];
+  for (const r of roots) {
+    const subs = subsByParent.get(r.id) || [];
+    for (const s of subs) {
+      if (isDoneItem(s)) completedSubs.push(s);
+    }
+  }
+  const totalCompleted = completedRoots.length + completedSubs.length;
 
   $("activeListCount").textContent = `${pending.length} pendiente${pending.length === 1 ? "" : "s"}`;
 
@@ -499,14 +526,17 @@ function renderTasks() {
     html += pending.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById, analysis)).join("");
   }
 
-  if (completed.length) {
+  if (totalCompleted) {
     html += `
-      <button type="button" class="done-accordion-btn" id="btnToggleDone">
-        <span>${state.showDone ? "▾" : "▸"} Completadas (${completed.length})</span>
+      <button type="button" class="done-accordion-btn" id="btnToggleDone" aria-expanded="${state.showDone ? "true" : "false"}">
+        <span>${state.showDone ? "▾" : "▸"} Completadas (${totalCompleted})</span>
       </button>
     `;
     if (state.showDone) {
-      html += completed.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById, analysis)).join("");
+      html += `<div class="done-accordion-list">`;
+      html += completedRoots.map((t) => renderTaskRow(t, subsByParent.get(t.id) || [], listById, analysis, { forceDone: true })).join("");
+      html += completedSubs.map((s) => renderTaskRow(s, [], listById, analysis, { forceDone: true, parentTask: rootById.get(s.parent_id) })).join("");
+      html += `</div>`;
     }
   }
 
@@ -547,14 +577,38 @@ function bindTaskEvents() {
 
     row.querySelector(".js-toggle")?.addEventListener("change", async () => {
       try {
+        if (task.parent_id) {
+          const hoy = todayISO();
+          const wasDone = task.estado === "completada" || isTaskScheduledForFutureCycle(task, hoy);
+          const nextEstado = wasDone ? "pendiente" : "completada";
+          await syncSubtaskLocalAndRemote(
+            task.parent_id,
+            task.id,
+            (s) => {
+              s.estado = nextEstado;
+              s.completada_at = nextEstado === "completada" ? new Date().toISOString() : null;
+              if (wasDone && isTaskScheduledForFutureCycle(s, hoy)) {
+                s.fecha_recordatorio = hoy;
+              }
+            },
+            () => toggleCompleteTask(task)
+          );
+          return;
+        }
         const res = await toggleCompleteTask(task);
-        if (res?.recurrente) toast(`Reprogramada para ${res.proxima_fecha}${res.proxima_hora ? ` ${String(res.proxima_hora).slice(0, 5)}` : ""}`);
+        if (res?.recurrente) {
+          toast(`Completada · Se restablece ${res.proxima_fecha}${res.proxima_hora ? ` ${String(res.proxima_hora).slice(0, 5)}` : ""}`);
+        } else {
+          toast(task.estado === "completada" || isTaskScheduledForFutureCycle(task) ? "Restaurada a pendiente" : "Completada");
+        }
         await refreshData();
       } catch (e) { toast(e.message); }
     });
 
     row.querySelector(".js-exec-map")?.addEventListener("click", (e) => {
+      e.preventDefault();
       e.stopPropagation();
+      openDecisionModal(task);
     });
 
     row.querySelector(".js-star")?.addEventListener("click", async (e) => {
@@ -1033,6 +1087,199 @@ function renderApp() {
   scheduleTodayReminders(state.tareas);
 }
 
+function stopDecisionTimer() {
+  if (state.decision.timerId) {
+    clearInterval(state.decision.timerId);
+    state.decision.timerId = null;
+  }
+  state.decision.timerRunning = false;
+}
+
+function formatTimerClock(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec));
+  const mm = String(Math.floor(s / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
+function closeDecisionModal() {
+  stopDecisionTimer();
+  state.decision.taskId = null;
+  $("decisionModal")?.classList.remove("open");
+}
+
+function openDecisionModal(task) {
+  if (!task) return;
+  stopDecisionTimer();
+  state.decision.taskId = task.id;
+  const subs = state.tareas.filter((s) => s.parent_id === task.id && s.estado !== "archivada");
+  const listObj = state.listas.find((l) => l.id === task.lista_id) || null;
+  const ev = evaluateTaskDecision(task, {
+    estado: state.marco.estado === "Todos" ? "Estable" : state.marco.estado,
+    maxMin: state.marco.maxMin,
+    presupuesto: state.decision.presupuesto
+  }, subs, listObj);
+  state.decision.timerTotalSec = ev.timerMin * 60;
+  state.decision.timerSec = ev.timerMin * 60;
+  renderDecisionModal();
+  $("decisionModal")?.classList.add("open");
+}
+
+function renderDecisionModal() {
+  const body = $("decisionModalBody");
+  if (!body || !state.decision.taskId) return;
+  const task = state.tareas.find((t) => t.id === state.decision.taskId);
+  if (!task) {
+    closeDecisionModal();
+    return;
+  }
+  const subs = state.tareas.filter((s) => s.parent_id === task.id && s.estado !== "archivada");
+  const listObj = state.listas.find((l) => l.id === task.lista_id) || null;
+  const currentEmo = state.marco.estado === "Todos" ? "Estable" : state.marco.estado;
+  const ev = evaluateTaskDecision(task, {
+    estado: currentEmo,
+    maxMin: state.marco.maxMin,
+    presupuesto: state.decision.presupuesto
+  }, subs, listObj);
+
+  const emos = ESTADOS_EMOCIONALES.filter((e) => e !== "Todos");
+  const showBudget = ["amigos_social", "habito_ocio"].includes(ev.category);
+
+  body.innerHTML = `
+    <div class="dec-task-head">
+      <div class="dec-task-meta">
+        <span class="pill-chip area-tag">${esc(ev.categoryLabel)}</span>
+        <span class="pill-chip dur-tag">${ICONS.clock}<span>${esc(formatMinutes(ev.duracionMin))}</span></span>
+        <span class="pill-chip">Carga: ${esc(ev.carga)}</span>
+        ${ev.pendingSubCount ? `<span class="pill-chip">${ev.pendingSubCount} subtareas pend.</span>` : ""}
+      </div>
+      <div class="dec-task-title">${esc(task.titulo)}</div>
+    </div>
+
+    <div class="dec-section">
+      <div class="field-lbl">Estado emocional actual (ajusta el veredicto en vivo)</div>
+      <div class="dec-emo-row">
+        ${emos.map((e) => `<button type="button" class="dec-chip ${currentEmo === e ? "active" : ""}" data-dec-emo="${esc(e)}">${esc(e)}</button>`).join("")}
+      </div>
+    </div>
+
+    ${showBudget ? `
+      <div class="dec-section">
+        <div class="field-lbl">Presupuesto Cali</div>
+        <div class="dec-emo-row">
+          ${PRESUPUESTOS_CALI.map((b) => `<button type="button" class="dec-chip ${state.decision.presupuesto === b.id ? "active" : ""}" data-dec-budget="${esc(b.id)}">${esc(b.label)}</button>`).join("")}
+        </div>
+      </div>
+    ` : ""}
+
+    ${ev.regulation ? `
+      <div class="dec-reg-box">
+        <div class="dec-reg-badge">${esc(ev.regulation.badge)}</div>
+        <div class="dec-reg-guide">${esc(ev.regulation.guide)}</div>
+      </div>
+    ` : ""}
+
+    <div class="dec-verdict-box">
+      <div class="dec-verdict-badge">${esc(ev.verdictBadge)}</div>
+      <div class="dec-verdict-title">${esc(ev.verdictTitle)}</div>
+      <div class="dec-verdict-desc">${esc(ev.verdictDesc)}</div>
+      <div class="dec-tools">
+        ${ev.tools.map((tool) => `<span class="pill-chip">${esc(tool)}</span>`).join("")}
+      </div>
+      <ol class="dec-steps">
+        ${ev.steps.map((st) => `<li>${esc(st)}</li>`).join("")}
+      </ol>
+    </div>
+
+    <div class="dec-timer-box">
+      <div>
+        <div class="field-lbl" style="margin:0">Temporizador sugerido</div>
+        <div id="decTimerClock" class="dec-timer-clock">${esc(formatTimerClock(state.decision.timerSec))}</div>
+      </div>
+      <div class="dec-timer-actions">
+        <button type="button" class="btn-secondary sm" id="btnDecTimerToggle">${state.decision.timerRunning ? "Pausar" : "Iniciar"}</button>
+        <button type="button" class="btn-ghost sm" id="btnDecTimerReset">Reiniciar (${ev.timerMin}m)</button>
+      </div>
+    </div>
+
+    <div class="dec-route-line">Ruta: ${esc(ev.routeChain.join(" → "))}</div>
+
+    <div class="modal-foot dec-foot">
+      <button type="button" class="btn-secondary" id="btnDecComplete">✓ Completar tarea</button>
+      <a class="btn-primary dec-mando-btn" href="${esc(ev.centroMandoUrl)}" target="_blank" rel="noopener noreferrer">${ICONS.play}<span>Abrir en Centro de Mando</span></a>
+    </div>
+  `;
+
+  body.querySelectorAll("[data-dec-emo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.marco.estado = btn.dataset.decEmo;
+      renderMarcoControls();
+      const nextEv = evaluateTaskDecision(task, {
+        estado: state.marco.estado,
+        maxMin: state.marco.maxMin,
+        presupuesto: state.decision.presupuesto
+      }, subs, listObj);
+      stopDecisionTimer();
+      state.decision.timerTotalSec = nextEv.timerMin * 60;
+      state.decision.timerSec = nextEv.timerMin * 60;
+      renderDecisionModal();
+      renderTasks();
+    });
+  });
+
+  body.querySelectorAll("[data-dec-budget]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.decision.presupuesto = btn.dataset.decBudget;
+      renderDecisionModal();
+    });
+  });
+
+  $("btnDecTimerToggle")?.addEventListener("click", () => {
+    if (state.decision.timerRunning) {
+      stopDecisionTimer();
+      renderDecisionModal();
+      return;
+    }
+    if (state.decision.timerSec <= 0) {
+      state.decision.timerSec = ev.timerMin * 60;
+    }
+    state.decision.timerRunning = true;
+    state.decision.timerId = setInterval(() => {
+      state.decision.timerSec -= 1;
+      const clk = $("decTimerClock");
+      if (clk) clk.textContent = formatTimerClock(state.decision.timerSec);
+      if (state.decision.timerSec <= 0) {
+        stopDecisionTimer();
+        toast("Tiempo del bloque completado");
+        renderDecisionModal();
+      }
+    }, 1000);
+    renderDecisionModal();
+  });
+
+  $("btnDecTimerReset")?.addEventListener("click", () => {
+    stopDecisionTimer();
+    state.decision.timerTotalSec = ev.timerMin * 60;
+    state.decision.timerSec = ev.timerMin * 60;
+    renderDecisionModal();
+  });
+
+  $("btnDecComplete")?.addEventListener("click", async () => {
+    try {
+      const res = await toggleCompleteTask(task);
+      closeDecisionModal();
+      if (res?.recurrente) {
+        toast(`Completada · Se restablece ${res.proxima_fecha}${res.proxima_hora ? ` ${String(res.proxima_hora).slice(0, 5)}` : ""}`);
+      } else {
+        toast("Tarea completada");
+      }
+      await refreshData();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+}
+
 async function init() {
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
@@ -1107,8 +1354,13 @@ async function init() {
       firstRow.scrollIntoView({ behavior: "smooth", block: "center" });
       firstRow.classList.add("sug-pulse");
       setTimeout(() => firstRow.classList.remove("sug-pulse"), 1800);
-      const tTitle = firstRow.querySelector(".task-title")?.textContent?.trim() || "Tarea";
-      toast(`Ejecutando filtro: ${tTitle}`);
+      const targetTask = state.tareas.find((t) => t.id === firstRow.dataset.id);
+      if (targetTask) {
+        openDecisionModal(targetTask);
+      } else {
+        const tTitle = firstRow.querySelector(".task-title")?.textContent?.trim() || "Tarea";
+        toast(`Ejecutando filtro: ${tTitle}`);
+      }
     } else {
       toast("Sin tareas pendientes para esa combinación");
     }
@@ -1155,6 +1407,10 @@ async function init() {
   $("btnCloseModal").addEventListener("click", () => $("taskModal").classList.remove("open"));
   $("taskModal").addEventListener("click", (e) => {
     if (e.target === $("taskModal")) $("taskModal").classList.remove("open");
+  });
+  $("btnCloseDecisionModal")?.addEventListener("click", closeDecisionModal);
+  $("decisionModal")?.addEventListener("click", (e) => {
+    if (e.target === $("decisionModal")) closeDecisionModal();
   });
 
   $("fRecTipo").addEventListener("change", syncCustomDaysVisibility);
