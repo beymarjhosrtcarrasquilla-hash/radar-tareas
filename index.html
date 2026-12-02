@@ -28,16 +28,33 @@
       </div>
       <div class="top-actions">
         <a href="https://beymarjhosrtcarrasquilla-hash.github.io/radar-centro-mando/" class="btn-ghost btn-mando-link" title="Ir al Centro de Mando Tycoon">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
           <span>Centro de Mando</span>
         </a>
-        <button id="btnNotifs" type="button" class="btn-ghost" title="Activar avisos locales de recordatorios">
-          <span>🔔 Avisos</span>
-        </button>
         <button id="btnMarco" type="button" class="btn-ghost" title="Filtrar por Marco de Decisión">
           <span>Marco</span>
         </button>
-        <button id="btnNewTask" type="button" class="btn-icon-hdr" title="Nueva tarea detallada">+</button>
+        <div class="account-wrap">
+          <button id="btnAccount" type="button" class="btn-account" title="Cuenta y Archivados" aria-label="Menú de cuenta" aria-expanded="false" aria-controls="accountMenu">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+            <span id="accountArchBadge" class="account-badge" style="display:none">0</span>
+          </button>
+          <div id="accountMenu" class="account-menu" role="menu" aria-label="Menú de cuenta">
+            <div class="account-menu-head">Cuenta</div>
+            <button id="btnOpenArchived" type="button" class="tm-item account-menu-item" role="menuitem">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="21 8 21 21 3 21 3 8"></polyline>
+                <rect x="1" y="3" width="22" height="5"></rect>
+                <line x1="10" y1="12" x2="14" y2="12"></line>
+              </svg>
+              <span>Archivados</span>
+              <span id="accountArchCount" class="account-menu-cnt">0</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -45,11 +62,16 @@
 
     <section id="marcoBar" class="marco-bar" aria-label="Filtros del Marco de Decisión">
       <div class="marco-bar-head">
-        <span class="marco-bar-title">🧭 Filtro Marco de Decisión</span>
+        <span class="marco-bar-title">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>
+          <span>Filtro Marco de Decisión</span>
+        </span>
         <div class="marco-bar-actions">
-          <button id="btnMarcoExec" type="button" class="btn-exec-map" title="Aplicar filtro y enfocar la mejor tarea">▶ Ejecutar</button>
+          <button id="btnMarcoExec" type="button" class="btn-exec-map" title="Aplicar filtro y enfocar la mejor tarea">
+            <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span>Ejecutar</span>
+          </button>
           <button id="btnMarcoReset" type="button" class="btn-link-sm">Limpiar</button>
-          <a href="https://beymarjhosrtcarrasquilla-hash.github.io/radar-centro-mando/" class="btn-link-sm">↗ Abrir Mapa</a>
         </div>
       </div>
       <div class="marco-bar-grid">
@@ -98,6 +120,13 @@
     </section>
   </main>
 
+  <button id="fabNewTask" type="button" class="fab-new-task" title="Nueva tarea" aria-label="Nueva tarea">
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <line x1="12" y1="5" x2="12" y2="19"></line>
+      <line x1="5" y1="12" x2="19" y2="12"></line>
+    </svg>
+  </button>
+
   <div id="taskModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-card">
       <div class="modal-head">
@@ -130,7 +159,10 @@
           </div>
 
           <div class="form-full form-group-box">
-            <div class="form-group-lbl">📅 Recordatorio <span class="form-group-hint">(cuándo aparece en Hoy)</span></div>
+            <div class="form-group-lbl">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+              <span>Recordatorio</span> <span class="form-group-hint">(cuándo aparece en Hoy)</span>
+            </div>
             <div class="form-two-col">
               <div>
                 <label class="field-lbl" for="fFechaRec">Fecha</label>
@@ -144,7 +176,10 @@
           </div>
 
           <div class="form-full form-group-box deadline-box">
-            <div class="form-group-lbl">⏰ Fecha límite <span class="form-group-hint">(deadline real)</span></div>
+            <div class="form-group-lbl">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+              <span>Fecha límite</span> <span class="form-group-hint">(deadline real)</span>
+            </div>
             <input id="fFechaLim" type="datetime-local">
           </div>
 
@@ -160,7 +195,10 @@
           </div>
 
           <div id="rutinaDifWrap" class="form-full form-group-box" style="display:none">
-            <div class="form-group-lbl">🔁 Horarios por bloque semanal</div>
+            <div class="form-group-lbl">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+              <span>Horarios por bloque semanal</span>
+            </div>
             <div class="form-two-col">
               <div>
                 <label class="field-lbl" for="fHoraMarVie">Mar–Vie</label>

@@ -35,7 +35,7 @@ html, body {
 .app-shell {
   max-width: 720px;
   margin: 0 auto;
-  padding: 16px 14px 72px;
+  padding: 16px 14px calc(92px + env(safe-area-inset-bottom));
 }
 
 /* Header compacto */
@@ -125,23 +125,84 @@ html, body {
   background: rgba(168, 85, 247, 0.12);
 }
 
-.btn-icon-hdr {
-  width: 30px;
-  height: 30px;
+.account-wrap {
+  position: relative;
+}
+.btn-account {
+  position: relative;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: 1px solid var(--border);
   background: var(--surface);
-  color: var(--cobalt-lt);
-  font-size: 18px;
-  line-height: 1;
+  color: var(--txt-2);
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-.btn-icon-hdr:hover {
+.btn-account:hover,
+.btn-account.active {
+  color: var(--txt);
   background: var(--surface-hover);
   border-color: var(--cobalt-lt);
+}
+.account-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--cobalt);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  border: 1.5px solid var(--bg);
+}
+.account-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 205px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #1B1230;
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52);
+  z-index: 60;
+}
+.account-menu.open {
+  display: block;
+}
+.account-menu-head {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--txt-dim);
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid rgba(46, 30, 84, 0.7);
+  margin-bottom: 4px;
+}
+.account-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.account-menu-cnt {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.16);
+  color: var(--cobalt-lt);
 }
 
 /* Barra de pestañas estilo Google Tasks */
@@ -1535,5 +1596,53 @@ select.sub-meta-input {
   .modal-sub-meta {
     padding-left: 0;
   }
+}
+
+.marco-bar-title,
+.form-group-lbl,
+.modal-sub-arch-head,
+.btn-sug,
+.btn-exec-map,
+.tm-item,
+.pill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.form-group-lbl {
+  display: flex;
+}
+.tm-item {
+  display: flex;
+  gap: 7px;
+}
+
+/* Botón flotante principal estilo Google (FAB) */
+.fab-new-task {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  width: 56px;
+  height: 56px;
+  min-width: 52px;
+  min-height: 52px;
+  border: none;
+  border-radius: 16px;
+  background: #A855F7;
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(168, 85, 247, 0.42), 0 2px 8px rgba(0, 0, 0, 0.45);
+  z-index: 40;
+  transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.fab-new-task:hover {
+  background: #9333EA;
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(168, 85, 247, 0.52), 0 4px 10px rgba(0, 0, 0, 0.48);
+}
+.fab-new-task:active {
+  transform: scale(0.96);
 }
 

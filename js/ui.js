@@ -26,6 +26,16 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+const ICONS = {
+  warn: `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`,
+  clock: `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`,
+  calendar: `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`,
+  repeat: `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>`,
+  play: `<svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>`,
+  edit: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`,
+  archive: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="21 8 21 21 3 21 3 8"></polyline><rect x="1" y="3" width="22" height="5"></rect><line x1="10" y1="12" x2="14" y2="12"></line></svg>`
+};
+
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
@@ -177,10 +187,6 @@ function renderTabs() {
   }
 
   html += `
-    <button type="button" class="tab ${state.activeTab === "archivados" ? "active" : ""}" data-tab="archivados" title="Tareas y subtareas archivadas">
-      <span>Archivados</span>
-      ${state.archived.length ? `<span class="tab-cnt">${state.archived.length}</span>` : ""}
-    </button>
     <button type="button" class="tab tab-new" id="btnNewList">+ Nueva lista</button>
   `;
 
@@ -239,10 +245,10 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
           ${task.notas ? `<div class="task-notes">${esc(task.notas)}</div>` : ""}
           ${(isAtRisk || remText || recDesc || task.fecha_limite || areaLbl || (!isDone && remMin) || (state.activeTab === "hoy" && listObj)) ? `
             <div class="task-pills">
-              ${isAtRisk ? `<span class="pill-chip due-over">⚠ ${esc(riskReason)}</span>` : ""}
-              ${!isDone && remMin ? `<span class="pill-chip dur-tag">⏱ ${esc(formatMinutes(remMin))}</span>` : ""}
+              ${isAtRisk ? `<span class="pill-chip due-over">${ICONS.warn}<span>${esc(riskReason)}</span></span>` : ""}
+              ${!isDone && remMin ? `<span class="pill-chip dur-tag">${ICONS.clock}<span>${esc(formatMinutes(remMin))}</span></span>` : ""}
               ${remText ? `<span class="pill-chip time">${esc(remText)}</span>` : ""}
-              ${recDesc ? `<span class="pill-chip">🔁 ${esc(recDesc)}</span>` : ""}
+              ${recDesc ? `<span class="pill-chip">${ICONS.repeat}<span>${esc(recDesc)}</span></span>` : ""}
               ${deadlinePill(task.fecha_limite)}
               ${areaLbl ? `<span class="pill-chip area-tag">${esc(areaLbl)}</span>` : ""}
               ${state.activeTab === "hoy" && listObj ? `
@@ -262,7 +268,7 @@ function renderTaskRow(task, subtasks, listById, analysis = null) {
           ` : ""}
         </div>
         <div class="task-right">
-          ${!isDone ? `<a class="btn-exec-map js-exec-map" href="https://beymarjhosrtcarrasquilla-hash.github.io/radar-centro-mando/?exec_area=${encodeURIComponent(task.area_marco || "General")}&exec_title=${encodeURIComponent(task.titulo)}&exec_task=${encodeURIComponent(task.id)}" target="_blank" rel="noopener noreferrer" title="Trazar ruta y ejecutar en Centro de Mando">▶ Ejecutar</a>` : ""}
+          ${!isDone ? `<a class="btn-exec-map js-exec-map" href="https://beymarjhosrtcarrasquilla-hash.github.io/radar-centro-mando/?exec_area=${encodeURIComponent(task.area_marco || "General")}&exec_title=${encodeURIComponent(task.titulo)}&exec_task=${encodeURIComponent(task.id)}" target="_blank" rel="noopener noreferrer" title="Trazar ruta y ejecutar en Centro de Mando">${ICONS.play}<span>Ejecutar</span></a>` : ""}
           <button type="button" class="star-btn ${task.es_destacada ? "on" : ""} js-star" title="${task.es_destacada ? "Quitar de Destacadas" : "Destacar"}">
             ${task.es_destacada ? "★" : "☆"}
           </button>
@@ -319,7 +325,7 @@ function renderCapacityAndSuggestion(analysis, suggestion) {
   const t = suggestion.task;
   const actionBtns = t ? `
     <div class="sug-actions">
-      <button type="button" class="btn-sug js-sug-go" data-id="${t.id}">▶ Ir</button>
+      <button type="button" class="btn-sug js-sug-go" data-id="${t.id}">${ICONS.play}<span>Ir</span></button>
       <button type="button" class="btn-sug js-sug-done" data-id="${t.id}">✓ Marcar</button>
     </div>
   ` : "";
@@ -425,7 +431,7 @@ function renderTasks() {
   if (state.activeTab === "archivados") {
     if (quickForm) quickForm.style.display = "none";
     renderCapacityAndSuggestion({ marginTodayMin: 0, plannedTodayMin: 0 }, { task: null });
-    $("activeListTitle").textContent = "🗄 Archivados";
+    $("activeListTitle").textContent = "Archivados";
     const sortedArch = [...state.archived].sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
     $("activeListCount").textContent = `${sortedArch.length} archivada${sortedArch.length === 1 ? "" : "s"}`;
     const allById = new Map([...state.tareas, ...state.archived].map((t) => [t.id, t]));
@@ -577,7 +583,7 @@ function bindTaskEvents() {
       const listOpts = state.listas.filter((l) => l.id !== task.lista_id)
         .map((l) => `<button type="button" class="tm-item js-tm-move" data-lid="${l.id}">↪ ${esc(l.nombre)}</button>`).join("");
       pop.innerHTML = `
-        <button type="button" class="tm-item js-tm-edit">✎ Editar detalles</button>
+        <button type="button" class="tm-item js-tm-edit">${ICONS.edit}<span>Editar detalles</span></button>
         <div class="tm-sep"></div>
         <div class="tm-lbl">Prioridad</div>
         <div class="tm-prio-row">
@@ -585,7 +591,7 @@ function bindTaskEvents() {
         </div>
         ${listOpts ? `<div class="tm-sep"></div><div class="tm-lbl">Mover a</div>${listOpts}` : ""}
         <div class="tm-sep"></div>
-        <button type="button" class="tm-item danger js-tm-arch">🗑 Archivar</button>
+        <button type="button" class="tm-item danger js-tm-arch">${ICONS.archive}<span>Archivar</span></button>
       `;
       wrap.appendChild(pop);
       pop.addEventListener("click", (ev) => ev.stopPropagation());
@@ -628,7 +634,7 @@ function bindTaskEvents() {
         );
         const refreshedParent = state.tareas.find((t) => t.id === id);
         if (refreshedParent && refreshedParent.estado === "completada") {
-          toast("🎉 Proyecto completado al 100%");
+          toast("Proyecto completado al 100%");
         }
       });
     });
@@ -670,7 +676,7 @@ function renderModalSubtasks(task) {
   const progEl = $("modalSubsProg");
   if (progEl) {
     progEl.textContent = subs.length
-      ? `${pct}% (${doneSubs}/${subs.length}) · ⏱ ${formatMinutes(pendingMin)} rest.`
+      ? `${pct}% (${doneSubs}/${subs.length}) · ${formatMinutes(pendingMin)} rest.`
       : "0%";
   }
 
@@ -697,18 +703,18 @@ function renderModalSubtasks(task) {
           </div>
           <div class="modal-sub-meta">
             <label class="sub-meta-field" title="Fecha recordatorio">
-              <span class="sub-meta-lbl">📅</span>
+              <span class="sub-meta-lbl">${ICONS.calendar}</span>
               <input type="date" class="sub-meta-input js-modal-sub-date" value="${esc(s.fecha_recordatorio || "")}">
             </label>
             <label class="sub-meta-field" title="Hora recordatorio">
-              <span class="sub-meta-lbl">⏰</span>
+              <span class="sub-meta-lbl">${ICONS.clock}</span>
               <input type="time" class="sub-meta-input js-modal-sub-time" value="${esc(s.hora_recordatorio ? String(s.hora_recordatorio).slice(0, 5) : "")}">
             </label>
             <select class="sub-meta-input js-modal-sub-complexity" title="Complejidad y pronóstico de demora" aria-label="Complejidad">
               ${Object.entries(COMPLEXITY_PRESETS).map(([k, cfg]) => `<option value="${k}" ${compKey === k ? "selected" : ""}>${esc(cfg.label)}</option>`).join("")}
             </select>
             <label class="sub-meta-field" title="Minutos estimados ajustables">
-              <span class="sub-meta-lbl">⏱</span>
+              <span class="sub-meta-lbl">${ICONS.clock}</span>
               <input type="number" min="5" step="5" class="sub-meta-input sub-dur js-modal-sub-dur" value="${estMin}">
               <span class="sub-meta-lbl">m</span>
             </label>
@@ -721,7 +727,7 @@ function renderModalSubtasks(task) {
 
   const archHtml = archSubs.length
     ? `<div class="modal-sub-arch-box">
-        <div class="modal-sub-arch-head">🗄 Subtareas archivadas (${archSubs.length})</div>
+        <div class="modal-sub-arch-head">${ICONS.archive}<span>Subtareas archivadas (${archSubs.length})</span></div>
         ${archSubs.map((s) => `
           <div class="modal-sub-arch-row" data-subid="${s.id}">
             <span class="modal-sub-arch-title">${esc(s.titulo)}</span>
@@ -901,7 +907,7 @@ function renderModalSubtasks(task) {
     const newOrdB = ordA === ordB ? (idx + 1) * 100 : ordA;
     a.orden = newOrdA;
     b.orden = newOrdB;
-    writeOfflineCache(state.listas, state.tareas);
+    writeOfflineCache(state.listas, state.tareas, state.archived);
     try {
       await Promise.all([
         updateTask(a.id, { orden: newOrdA }),
@@ -1006,8 +1012,21 @@ function renderMarcoControls() {
   $("mTiempo").value = state.marco.maxMin ? String(state.marco.maxMin) : "";
 }
 
+function updateAccountMenu() {
+  const cnt = state.archived.length;
+  const badge = $("accountArchBadge");
+  if (badge) {
+    badge.textContent = String(cnt);
+    badge.style.display = cnt > 0 ? "inline-block" : "none";
+  }
+  const cntEl = $("accountArchCount");
+  if (cntEl) cntEl.textContent = String(cnt);
+  $("btnAccount")?.classList.toggle("active", state.activeTab === "archivados");
+}
+
 function renderApp() {
   updateNetworkPill(false);
+  updateAccountMenu();
   renderTabs();
   renderMarcoControls();
   renderTasks();
@@ -1023,6 +1042,27 @@ async function init() {
   window.addEventListener("offline", () => updateNetworkPill(false));
   document.addEventListener("click", () => {
     document.querySelectorAll(".task-menu-pop").forEach((m) => m.remove());
+    $("accountMenu")?.classList.remove("open");
+    $("btnAccount")?.setAttribute("aria-expanded", "false");
+  });
+
+  $("btnAccount")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const menu = $("accountMenu");
+    if (!menu) return;
+    const nextOpen = !menu.classList.contains("open");
+    document.querySelectorAll(".task-menu-pop").forEach((m) => m.remove());
+    menu.classList.toggle("open", nextOpen);
+    $("btnAccount")?.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+  });
+
+  $("accountMenu")?.addEventListener("click", (e) => e.stopPropagation());
+
+  $("btnOpenArchived")?.addEventListener("click", () => {
+    $("accountMenu")?.classList.remove("open");
+    $("btnAccount")?.setAttribute("aria-expanded", "false");
+    state.activeTab = "archivados";
+    renderApp();
   });
 
   // Sincronización profunda desde Marco de Decisión (?area=...&estado=...&tiempo=...&carga=...)
@@ -1068,7 +1108,7 @@ async function init() {
       firstRow.classList.add("sug-pulse");
       setTimeout(() => firstRow.classList.remove("sug-pulse"), 1800);
       const tTitle = firstRow.querySelector(".task-title")?.textContent?.trim() || "Tarea";
-      toast(`▶ Ejecutando filtro: ${tTitle}`);
+      toast(`Ejecutando filtro: ${tTitle}`);
     } else {
       toast("Sin tareas pendientes para esa combinación");
     }
@@ -1111,7 +1151,7 @@ async function init() {
     } catch (err) { toast(err.message); }
   });
 
-  $("btnNewTask").addEventListener("click", () => openTaskModal(null));
+  $("fabNewTask").addEventListener("click", () => openTaskModal(null));
   $("btnCloseModal").addEventListener("click", () => $("taskModal").classList.remove("open"));
   $("taskModal").addEventListener("click", (e) => {
     if (e.target === $("taskModal")) $("taskModal").classList.remove("open");
