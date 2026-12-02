@@ -6,6 +6,68 @@ const DAY_KEYS = ["dom", "lun", "mar", "mie", "jue", "vie", "sab"];
 const DAY_LABELS = {
   lun: "Lun", mar: "Mar", mie: "Mié", jue: "Jue", vie: "Vie", sab: "Sáb", dom: "Dom"
 };
+const BOGOTA_TZ = "America/Bogota";
+
+export function getBogotaParts(now = new Date()) {
+  const dt = now instanceof Date ? now : new Date(now);
+  try {
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: BOGOTA_TZ,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    });
+    const parts = Object.fromEntries(fmt.formatToParts(dt).map((p) => [p.type, p.value]));
+    const y = parts.year;
+    const m = parts.month;
+    const d = parts.day;
+    const hh = Number(parts.hour === "24" ? "0" : parts.hour);
+    const mm = Number(parts.minute);
+    const iso = `${y}-${m}-${d}`;
+    const dow = new Date(`${iso}T12:00:00Z`).getUTCDay();
+    return {
+      iso,
+      dow,
+      minutesNow: hh * 60 + mm,
+      hhmm: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`
+    };
+  } catch {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, "0");
+    const d = String(dt.getDate()).padStart(2, "0");
+    const hh = dt.getHours();
+    const mm = dt.getMinutes();
+    return {
+      iso: `${y}-${m}-${d}`,
+      dow: dt.getDay(),
+      minutesNow: hh * 60 + mm,
+      hhmm: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`
+    };
+  }
+}
+
+export function getBogotaDateKey(dateInput) {
+  if (!dateInput) return "";
+  if (typeof dateInput === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateInput)) {
+    return dateInput;
+  }
+  const dt = new Date(dateInput);
+  if (Number.isNaN(dt.getTime())) return "";
+  return getBogotaParts(dt).iso;
+}
+
+export function getScheduledTimeForDate(rec, dateStr = getLocalTodayISO()) {
+  if (!rec || typeof rec !== "object") return null;
+  if (rec.tipo === "semanal_horarios" && rec.horarios) {
+    const dow = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
+    const key = DAY_KEYS[dow];
+    return rec.horarios[key] || null;
+  }
+  return rec.hora || null;
+}
 
 export function describeRecurrence(rec) {
   if (!rec || typeof rec !== "object" || !rec.tipo) return "";
@@ -29,43 +91,42 @@ export function describeRecurrence(rec) {
 
 export function computeNextOccurrence(rec, fromDateStr) {
   if (!rec || !rec.tipo) return null;
-  const base = fromDateStr ? new Date(`${fromDateStr}T12:00:00`) : new Date();
+  const baseStr = fromDateStr || getLocalTodayISO();
+  const base = new Date(`${baseStr}T12:00:00Z`);
   const next = new Date(base);
 
   if (rec.tipo === "semanal_horarios" && rec.horarios) {
     for (let i = 1; i <= 7; i++) {
       const candidate = new Date(base);
-      candidate.setDate(base.getDate() + i);
-      const key = DAY_KEYS[candidate.getDay()];
+      candidate.setUTCDate(base.getUTCDate() + i);
+      const { iso, dow } = getBogotaParts(candidate);
+      const key = DAY_KEYS[dow];
       if (rec.horarios[key]) {
         return {
-          fecha: candidate.toISOString().slice(0, 10),
+          fecha: iso,
           hora: rec.horarios[key]
         };
       }
     }
   }
   if (rec.tipo === "diaria") {
-    next.setDate(base.getDate() + 1);
-    return { fecha: next.toISOString().slice(0, 10), hora: rec.hora || null };
+    next.setUTCDate(base.getUTCDate() + 1);
+    return { fecha: getLocalTodayISO(next), hora: rec.hora || null };
   }
   if (rec.tipo === "cada_n_dias") {
-    next.setDate(base.getDate() + Math.max(1, Number(rec.intervalo || 2)));
-    return { fecha: next.toISOString().slice(0, 10), hora: rec.hora || null };
+    next.setUTCDate(base.getUTCDate() + Math.max(1, Number(rec.intervalo || 2)));
+    return { fecha: getLocalTodayISO(next), hora: rec.hora || null };
   }
   if (rec.tipo === "mensual") {
-    next.setMonth(base.getMonth() + 1);
-    if (rec.dia_mes) next.setDate(Math.min(28, Math.max(1, Number(rec.dia_mes))));
-    return { fecha: next.toISOString().slice(0, 10), hora: rec.hora || null };
+    next.setUTCMonth(base.getUTCMonth() + 1);
+    if (rec.dia_mes) next.setUTCDate(Math.min(28, Math.max(1, Number(rec.dia_mes))));
+    return { fecha: getLocalTodayISO(next), hora: rec.hora || null };
   }
   return null;
 }
 
 export function getLocalTodayISO(now = new Date()) {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return getBogotaParts(now).iso;
 }
 
 export function isRecurringTask(task) {
@@ -89,8 +150,8 @@ function formatTime12Short(hhmm) {
 
 function formatFutureDateLabel(dateStr, todayStr) {
   if (!dateStr) return "";
-  const today = new Date(`${todayStr}T12:00:00`);
-  const target = new Date(`${dateStr}T12:00:00`);
+  const today = new Date(`${todayStr}T12:00:00Z`);
+  const target = new Date(`${dateStr}T12:00:00Z`);
   const diffDays = Math.round((target.getTime() - today.getTime()) / 86400000);
   if (diffDays === 1) return "mañana";
   if (diffDays === 0) return "hoy";

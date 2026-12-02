@@ -1,5 +1,14 @@
 import { supabase } from "./supabase-client.js";
-import { getLocalTodayISO, isRecurringTask, isTaskScheduledForFutureCycle } from "./recurrence.js";
+import {
+  computeNextOccurrence,
+  getBogotaDateKey,
+  getLocalTodayISO,
+  getScheduledTimeForDate,
+  isRecurringTask,
+  isTaskScheduledForFutureCycle
+} from "./recurrence.js";
+
+const inFlightCompletions = new Set();
 
 const CACHE_KEY = "radar_tareas_offline_cache_v1";
 const QUEUE_KEY = "radar_tareas_offline_queue_v1";
@@ -105,6 +114,83 @@ export async function flushOfflineQueue() {
   return applied;
 }
 
+async function normalizeRecurringTasksForToday(tareas) {
+  if (!Array.isArray(tareas) || !tareas.length) return;
+  const hoy = getLocalTodayISO();
+  const updates = [];
+
+  for (const t of tareas) {
+    if (t.parent_id || t.estado === "archivada" || !isRecurringTask(t)) continue;
+    const rec = t.recurrencia;
+    const isDailyOrRoutine = rec.tipo === "diaria" || rec.tipo === "semanal_horarios";
+    const recDate = t.fecha_recordatorio || "";
+    const compDate = getBogotaDateKey(t.completada_at);
+    const completedInPastDay = t.estado === "completada" && (!compDate || compDate < hoy);
+    const staleDate = !recDate || recDate < hoy;
+    const cycleDueToday = recDate === hoy && completedInPastDay;
+
+    if (!isDailyOrRoutine && !staleDate && !cycleDueToday) continue;
+
+    const patch = {};
+    if (isDailyOrRoutine) {
+      if (staleDate) {
+        patch.fecha_recordatorio = hoy;
+        const nextHour = getScheduledTimeForDate(rec, hoy);
+        if (nextHour && nextHour !== String(t.hora_recordatorio || "").slice(0, 5)) {
+          patch.hora_recordatorio = nextHour;
+        }
+      }
+      if (completedInPastDay || (staleDate && t.estado === "completada")) {
+        patch.estado = "pendiente";
+        patch.completada_at = null;
+        patch.progreso_pct = 0;
+      }
+    } else if (staleDate || cycleDueToday) {
+      if (staleDate) patch.fecha_recordatorio = hoy;
+      if (completedInPastDay) {
+        patch.estado = "pendiente";
+        patch.completada_at = null;
+        patch.progreso_pct = 0;
+      }
+    }
+
+    if (Object.keys(patch).length) {
+      Object.assign(t, patch);
+      updates.push(
+        supabase.from("tareas").update(patch).eq("id", t.id).then(() => null, () => null)
+      );
+    }
+
+    // Si el ciclo de la tarea padre está activo hoy (o se reinició), reiniciar subtareas completadas en días anteriores
+    if (patch.estado === "pendiente" || !isTaskScheduledForFutureCycle(t, hoy)) {
+      const subs = tareas.filter((s) => s.parent_id === t.id && s.estado === "completada");
+      let resetSubs = 0;
+      for (const s of subs) {
+        const sCompDate = getBogotaDateKey(s.completada_at);
+        if (!sCompDate || sCompDate < hoy) {
+          s.estado = "pendiente";
+          s.completada_at = null;
+          resetSubs++;
+          updates.push(
+            supabase
+              .from("tareas")
+              .update({ estado: "pendiente", completada_at: null })
+              .eq("id", s.id)
+              .then(() => null, () => null)
+          );
+        }
+      }
+      if (resetSubs > 0) {
+        recalcLocalParentProgress(tareas, t.id);
+      }
+    }
+  }
+
+  if (updates.length && navigator.onLine) {
+    await Promise.all(updates);
+  }
+}
+
 export async function fetchAllData() {
   await flushOfflineQueue();
 
@@ -128,6 +214,7 @@ export async function fetchAllData() {
   const allTareas = resTareas.data || [];
   const tareas = allTareas.filter((t) => t.estado !== "archivada");
   const archived = allTareas.filter((t) => t.estado === "archivada");
+  await normalizeRecurringTasksForToday(tareas);
   writeOfflineCache(listas, tareas, archived);
   return { listas, tareas, archived };
 }
@@ -201,32 +288,38 @@ export async function updateTask(id, patch) {
 }
 
 export async function toggleCompleteTask(task) {
-  const todayStr = getLocalTodayISO();
-  const isFutureCycle = isTaskScheduledForFutureCycle(task, todayStr);
-  const isCompleted = task.estado === "completada" || isFutureCycle;
+  if (!task?.id || inFlightCompletions.has(task.id)) return { ignored: true };
+  inFlightCompletions.add(task.id);
+  try {
+    const todayStr = getLocalTodayISO();
+    const isFutureCycle = isTaskScheduledForFutureCycle(task, todayStr);
+    const isCompleted = task.estado === "completada" || isFutureCycle;
 
-  if (!isCompleted) {
-    if (!navigator.onLine) {
-      enqueueOfflineOp({ type: "completar_rpc", id: task.id });
-      if (isRecurringTask(task)) {
-        markCycleDoneLocal(task.id, null, task.hora_recordatorio || null);
+    if (!isCompleted) {
+      if (!navigator.onLine) {
+        enqueueOfflineOp({ type: "completar_rpc", id: task.id });
+        if (isRecurringTask(task)) {
+          markCycleDoneLocal(task.id, null, task.hora_recordatorio || null);
+        }
+        return { offline: true };
       }
-      return { offline: true };
+      const { data, error } = await supabase.rpc("rpc_completar_tarea", { p_tarea_id: task.id });
+      if (error) throw error;
+      if (data?.recurrente) {
+        markCycleDoneLocal(task.id, data.proxima_fecha || null, data.proxima_hora || null);
+      }
+      return data;
     }
-    const { data, error } = await supabase.rpc("rpc_completar_tarea", { p_tarea_id: task.id });
-    if (error) throw error;
-    if (data?.recurrente) {
-      markCycleDoneLocal(task.id, data.proxima_fecha || null, data.proxima_hora || null);
-    }
-    return data;
-  }
 
-  clearCycleDoneLocal(task.id);
-  const patch = { estado: "pendiente", completada_at: null };
-  if (isFutureCycle) {
-    patch.fecha_recordatorio = todayStr;
+    clearCycleDoneLocal(task.id);
+    const patch = { estado: "pendiente", completada_at: null };
+    if (isFutureCycle) {
+      patch.fecha_recordatorio = todayStr;
+    }
+    return await updateTask(task.id, patch);
+  } finally {
+    inFlightCompletions.delete(task.id);
   }
-  return updateTask(task.id, patch);
 }
 
 export async function moveTaskToList(tareaId, nuevaListaId) {

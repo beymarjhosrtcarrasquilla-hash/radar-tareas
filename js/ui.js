@@ -7,7 +7,7 @@ import {
 } from "./tasks-service.js";
 import {
   describeRecurrence, buildPresetRutinaDiferenciada,
-  getLocalTodayISO, isTaskScheduledForFutureCycle, formatResetHint
+  getBogotaParts, getLocalTodayISO, isTaskScheduledForFutureCycle, formatResetHint
 } from "./recurrence.js";
 import {
   AREAS_MARCO, ESTADOS_EMOCIONALES, BLOQUES_TIEMPO, PRESUPUESTOS_CALI,
@@ -596,6 +596,7 @@ function bindTaskEvents() {
           return;
         }
         const res = await toggleCompleteTask(task);
+        if (res?.ignored) return;
         if (res?.recurrente) {
           toast(`Completada · Se restablece ${res.proxima_fecha}${res.proxima_hora ? ` ${String(res.proxima_hora).slice(0, 5)}` : ""}`);
         } else {
@@ -1021,7 +1022,12 @@ function openTaskModal(task = null) {
   $("fDestacada").checked = Boolean(task ? task.es_destacada : state.activeTab === "hoy");
   $("fFechaRec").value = task?.fecha_recordatorio || (state.activeTab === "hoy" && isNew ? todayISO() : "");
   $("fHoraRec").value = task?.hora_recordatorio ? String(task.hora_recordatorio).slice(0, 5) : "";
-  $("fFechaLim").value = task?.fecha_limite ? new Date(task.fecha_limite).toISOString().slice(0, 16) : "";
+  $("fFechaLim").value = task?.fecha_limite
+    ? (() => {
+        const p = getBogotaParts(new Date(task.fecha_limite));
+        return `${p.iso}T${p.hhmm}`;
+      })()
+    : "";
 
   const rec = task?.recurrencia;
   $("fDaysRow").querySelectorAll(".day-chip").forEach((b) => b.classList.remove("on"));
@@ -1267,6 +1273,7 @@ function renderDecisionModal() {
   $("btnDecComplete")?.addEventListener("click", async () => {
     try {
       const res = await toggleCompleteTask(task);
+      if (res?.ignored) return;
       closeDecisionModal();
       if (res?.recurrente) {
         toast(`Completada · Se restablece ${res.proxima_fecha}${res.proxima_hora ? ` ${String(res.proxima_hora).slice(0, 5)}` : ""}`);
